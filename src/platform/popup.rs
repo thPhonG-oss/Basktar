@@ -14,15 +14,18 @@ use windows::{
 pub enum Input {
     Move(i32, i32),
     Leave,
+    Down(i32, i32),
     Up(i32, i32),
     Key(Key),
-    /// Rows, down is positive.
-    Scroll(i32),
+    /// Wheel movement, down is positive. A full notch is `NOTCH`; a touchpad sends less at a time.
+    Wheel(i32),
     /// Esc, or something else that asks it to close.
     Close,
     /// Another window has the focus now.
     Lost,
 }
+
+pub const NOTCH: i32 = WHEEL_DELTA as i32;
 
 const CLASS: PCWSTR = w!("FramePopup");
 
@@ -35,11 +38,15 @@ extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             Input::Move(x, y)
         }
         WM_MOUSELEAVE => Input::Leave,
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let (x, y) = at();
+            Input::Down(x, y)
+        }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let (x, y) = at();
             Input::Up(x, y)
         }
-        WM_MOUSEWHEEL => Input::Scroll(-i32::from((w.0 >> 16) as i16) / WHEEL_DELTA as i32),
+        WM_MOUSEWHEEL => Input::Wheel(-i32::from((w.0 >> 16) as i16)),
         WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
             VK_UP => Input::Key(Key::Up),
             VK_DOWN | VK_TAB => Input::Key(Key::Down),

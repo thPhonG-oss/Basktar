@@ -32,6 +32,9 @@ try {
   Right-Key $ours; Check 'a right click opens the menu, with the focus' ((Is-Open) -and [W]::GetForegroundWindow() -eq (Popup)) "$([W]::Rect((Popup)))"
   Check 'the ring stays on the app' ((Row).lights[$ours] -ceq 'A') (Row).lights
   Press $esc; Check 'Esc closes it and gives the focus back' (!(Is-Open) -and [W]::GetForegroundWindow() -eq $a.Handle)
+  # A dialog is where the person works. Its window behind must not get the focus instead.
+  $d = New-Object Windows.Forms.Form -Property @{ Text = 'secret dialog'; ShowInTaskbar = $false; StartPosition = 'Manual'; Left = 950; Top = 340; Width = 460; Height = 200 }; $d.Show($a); Pump 150; Click-Form $d; Pump 200
+  Right-Key $ours; Press $esc; Check 'the focus goes back to a dialog, not to its window' ([W]::GetForegroundWindow() -eq $d.Handle); $d.Close(); Pump 100; Click-Form $a; Pump 200
   Right-Key $ours; Right-Key $ours; Check 'a second right click closes it' (!(Is-Open))
   Right-Key $ours; Click-Form $a; Pump 300; Check 'a click elsewhere closes it' (!(Is-Open) -and [W]::GetForegroundWindow() -eq $a.Handle)
   Right-Key $ours; Right-Key 0; Check 'a right click on another key moves on to that one' (Is-Open); Press $esc
@@ -46,6 +49,18 @@ try {
   $b = New-Form 'secret two' 700; $c = New-Form 'secret three' 200; Click-Form $c; Pump 500; if ([W]::GetForegroundWindow() -ne $c.Handle) { throw 'our window is not in front' }; $ours = (Row).lights.IndexOf('A')
   Click-Key $ours; Check 'a click lists several windows' (Is-Open) "$([W]::Rect((Popup)))"
   Click-Key $ours; Check 'a second click closes the list' (!(Is-Open))
+  Go-Key $ours; [W]::Down(); [W]::Up(); Pump 60; [W]::Down(); [W]::Up(); Pump 500; Check 'a double click opens it and leaves it open' (Is-Open); Press $esc
+  Go-Key $ours; [W]::RightDown(); [W]::RightUp(); Pump 60; [W]::RightDown(); [W]::RightUp(); Pump 500; Check 'so does a double right click with the menu' (Is-Open); Press $esc
+  # Double click the close button of the last row. The list shrinks from the bottom, so another row could slide under the mouse.
+  $e = New-Form 'secret four' 480; Pump 200; Click-Key $ours; Press $esc; Click-Key $ours; $q = [W]::Rect((Popup)); $k = [W]::Dpi($q.l + 50, $q.t) / 96
+  $of = (Get-Log) -match '(menu|windows) of ' | Select-Object -Last 1; if (!(Is-Open) -or $of -notmatch 'windows of .*pwsh\.exe$') { throw "not our list: $of" }
+  $n4 = @([Windows.Forms.Application]::OpenForms).Count; [W]::Go([int](($q.l + $q.r) / 2 + 129 * $k), [int]($q.b - (10 + 19) * $k)); Pump 120
+  if ([W]::At([int](($q.l + $q.r) / 2 + 129 * $k), [int]($q.b - 29 * $k)) -ne 'FramePopup') { throw 'the list is not under the mouse' }
+  [W]::Down(); [W]::Up(); Pump 90; [W]::Down(); [W]::Up(); Pump 900
+  $n5 = @([Windows.Forms.Application]::OpenForms).Count; Check 'a double click on a close button closes one window' ($n5 -eq $n4 - 1) "$n4 -> $n5"
+  if (Is-Open) { Press $esc }; foreach ($x in $a, $b, $c, $e) { if ($x.IsDisposed) { $gone = $x } }
+  if ($gone -and $gone -ne $e) { $again = New-Form 'secret again' 480; if ($gone -eq $a) { $a = $again } elseif ($gone -eq $b) { $b = $again } else { $c = $again }; $e.Close() } elseif (!$e.IsDisposed) { $e.Close() }
+  Pump 300; Click-Form $c; Pump 300
   Click-Key $ours; Press $down; Press $down; Press $enter; Pump 300
   Check 'choosing brings that window forward' (!(Is-Open) -and [W]::GetForegroundWindow() -in $a.Handle, $b.Handle)
   Click-Key $ours; $tall = [W]::Rect((Popup)).h; $c.Close(); Pump 400

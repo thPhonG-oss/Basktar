@@ -99,6 +99,10 @@ impl Menu {
         Self { rows: windows.into_iter().map(row).collect(), over: None, first: 0 }
     }
 
+    pub fn command(&self, row: usize) -> Option<Command> {
+        self.rows.get(row)?.command()
+    }
+
     /// How many rows are in view.
     pub fn shown(&self) -> usize {
         self.rows.len().min(MOST_ROWS)

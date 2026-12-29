@@ -101,6 +101,12 @@ const TIMER_LAUNCH: usize = 4;
 const TIMER_ROW: usize = 5;
 const TIMER_SWEEP: usize = 6;
 const TIMER_NAME: usize = 7;
+const TIMER_LIST: usize = 8;
+const TIMER_HUNG: usize = 9;
+/// How often to look whether a hidden window that hung has recovered.
+const HUNG_MS: u32 = 2000;
+/// Two clicks within this time are one double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// How long the mouse rests on a key before its name appears.
 const NAME_MS: u32 = 400;
 /// After a name was showing, the next key shows its own at once, even across the gap between them.
@@ -150,8 +156,35 @@ struct Popup {
     layout: PopupLayout,
     scene: PopupScene,
     canvas: Canvas,
-    /// What had the focus before.
+    /// What had the focus before: the very window, which may be a dialog.
     back: Option<WindowId>,
+    opened: Instant,
+    /// The windows of the app when it opened. "Close all" must not mean one that came later.
+    windows: Vec<WindowId>,
+    /// What the mouse button went down on. It counts only if it comes up on the same.
+    pressed: Option<Command>,
+    /// When a close button was last used, and windows whose rows wait to go. Rows that slid under the mouse at once
+    /// would take the second half of a double click.
+    closed: Option<Instant>,
+    going: Vec<WindowId>,
+    /// Wheel movement that did not make a full row yet.
+    wheel: i32,
+}
+
+impl Popup {
+    fn target(&self, x: i32, y: i32) -> Option<Command> {
+        let row = self.layout.row_at(x, y)?;
+        let command = self.menu.command(row)?;
+        match command {
+            Command::Show(w) if self.going.contains(&w) => None,
+            Command::Show(w) if self.layout.close_at(x, y, row) => Some(Command::CloseOne(w)),
+            other => Some(other),
+        }
+    }
+
+    fn just_closed_one(&self) -> bool {
+        self.closed.is_some_and(|c| c.elapsed() < DOUBLE_CLICK)
+    }
 }
 
 /// An app that was clicked and has not shown a window yet.
@@ -200,7 +233,9 @@ pub struct App {
     pointer: Pointer,
     tip: Tip,
     popup: Option<Popup>,
-    /// Its window. Made when first needed.
+    /// Windows that Windows hid because they hang.
+    hung: Vec<WindowId>,
+    /// The window for menus. Made when first needed.
     popup_window: Option<HWND>,
     /// The menu that this press of a mouse button closed. Its release must not open it again.
     just_closed: Option<(KeyId, bool)>,
@@ -240,6 +275,7 @@ impl App {
             pointer: Pointer::default(),
             tip: Tip::default(),
             popup: None,
+            hung: vec![],
             popup_window: None,
             just_closed: None,
             names: HashMap::new(),
@@ -318,6 +354,18 @@ impl App {
                 }
             }
             Event::Timer(TIMER_NAME) => self.show_name(),
+            Event::Timer(TIMER_LIST) => {
+                let going = self.popup.as_mut().map(|p| std::mem::take(&mut p.going)).unwrap_or_default();
+                going.into_iter().for_each(|w| self.listed_window_gone(w));
+            }
+            Event::Timer(TIMER_HUNG) => {
+                for w in std::mem::take(&mut self.hung) {
+                    // Hidden for another reason than the hang, or still hanging, or back.
+                    if !windows::exists(w) || windows::is_hung(w) || windows::describe(w).is_none() {
+                        self.window(Notice::Gone(w));
+                    }
+                }
+            }
             Event::Timer(TIMER_SWEEP) => {
                 if self.apps.sweep() {
                     self.redo_row();
@@ -435,7 +483,11 @@ impl App {
             Notice::Named(id) if self.is_bare_frame(id) => windows::describe(id).is_some_and(|w| self.opened(w)),
             Notice::Named(_) => return,
             // Windows hides a window that hangs, and shows a stand-in. The app is still there.
-            Notice::Gone(id) if windows::exists(id) && windows::is_hung(id) => return,
+            Notice::Gone(id) if self.apps.key_of(id).is_some() && windows::exists(id) && windows::is_hung(id) => {
+                self.hung.push(id);
+                window::after(self.bar, TIMER_HUNG, HUNG_MS);
+                return;
+            }
             Notice::Gone(id) => {
                 self.listed_window_gone(id);
                 self.apps.on(Change::Closed(id))
@@ -443,6 +495,10 @@ impl App {
             Notice::Minimized(id, on) => self.apps.on(Change::Minimized(id, on)),
             Notice::Front(id) => {
                 self.reveal_under(Some(id));
+                // If Windows did not give the menu the focus, it cannot notice this by itself.
+                if self.popup.as_ref().is_some_and(|p| p.back != Some(id)) {
+                    self.close_popup(false);
+                }
                 let front = windows::main_of(id);
                 // Looked at again, because some apps name themselves only after they show.
                 let changed = windows::describe(front).is_some_and(|w| self.opened(w));
@@ -631,7 +687,7 @@ impl App {
     fn front(&self) -> Option<WindowId> {
         let front = windows::front();
         match &self.popup {
-            Some(p) if front.map(|f| f.0) == self.popup_window.map(|w| w.0 as isize) => p.back,
+            Some(p) if front.map(|f| f.0) == self.popup_window.map(|w| w.0 as isize) => p.back.map(windows::main_of),
             _ => front.map(windows::main_of),
         }
     }
@@ -644,6 +700,8 @@ impl App {
 
     /// Opens the menu of a key, or the list of its windows.
     fn open_popup(&mut self, of: Key, list: bool) {
+        // From one menu to the next, the focus still belongs to the window from before.
+        let back = self.popup.as_ref().map_or_else(windows::front, |p| p.back);
         self.close_popup(false);
         self.hide_name();
         let windows = self.apps.windows_of(of.id);
@@ -652,7 +710,7 @@ impl App {
             let rows = windows.into_iter().map(|(id, state)| (id, windows::title(id), state)).collect();
             Menu::list(&self.name_of(&of), rows)
         } else {
-            hung = windows.iter().any(|(w, _)| windows::is_hung(*w));
+            hung = windows.iter().any(|(w, _)| windows::can_force_close(*w));
             Menu::app(self.apps.is_pinned(of.id), windows.len(), hung)
         };
         let what = if list {
@@ -663,10 +721,12 @@ impl App {
             "menu"
         };
         tracing::debug!("{what} of {}", of.pin.path);
-        let back = self.front();
         if let Err(e) = self.try_open(of, list, menu, back) {
-            tracing::error!("the menu did not open: {e}");
             self.popup = None;
+            if let Err(e) = self.start_over(e) {
+                tracing::error!("Frame cannot draw any more: {e}");
+                Sender::new(self.bar).send(Event::Quit);
+            }
         }
         self.show_looks();
     }
@@ -686,7 +746,10 @@ impl App {
         let (palette, animate) = (&v.style.palette, v.style.animate);
         let scene = PopupScene::new(&self.gfx, &canvas, &layout, &menu, palette, animate, true)?;
         let (place, region) = self.popup_place(&layout);
-        self.popup = Some(Popup { of, list, menu, layout, scene, canvas, back });
+        let windows = self.apps.windows_of(of.id).into_iter().map(|(w, _)| w).collect();
+        let (opened, pressed, closed, going, wheel) = (Instant::now(), None, None, vec![], 0);
+        self.popup =
+            Some(Popup { of, list, menu, layout, scene, canvas, back, opened, windows, pressed, closed, going, wheel });
         popup::open(window, place, &region)
     }
 
@@ -738,15 +801,17 @@ impl App {
             popup::Input::Leave => {
                 p.menu.point(None);
             }
+            popup::Input::Down(x, y) => {
+                p.menu.point(p.layout.row_at(x, y));
+                p.pressed = p.target(x, y);
+            }
             popup::Input::Up(x, y) => {
                 p.menu.point(p.layout.row_at(x, y));
-                if let Some(row) = p.menu.over {
-                    let close = p.list && p.layout.close_at(x, y, row);
-                    chosen = p.menu.key(if close {
-                        crate::model::menu::Key::Delete
-                    } else {
-                        crate::model::menu::Key::Enter
-                    });
+                let pressed = p.pressed.take();
+                chosen = p.target(x, y).filter(|t| pressed == Some(*t));
+                if matches!(chosen, Some(Command::CloseOne(_))) {
+                    chosen = chosen.filter(|_| !p.just_closed_one());
+                    p.closed = Some(Instant::now());
                 }
             }
             popup::Input::Key(k) => {
@@ -756,7 +821,13 @@ impl App {
                     self.redraw_popup();
                 }
             }
-            popup::Input::Scroll(rows) => {
+            popup::Input::Wheel(by) => {
+                p.wheel += by;
+                let rows = p.wheel / popup::NOTCH;
+                p.wheel %= popup::NOTCH;
+                if rows == 0 {
+                    return;
+                }
                 p.menu.scroll(rows);
                 p.menu.point(None);
                 self.redraw_popup();
@@ -776,7 +847,8 @@ impl App {
 
     fn choose(&mut self, c: Command) {
         let Some(of) = self.popup.as_ref().map(|p| p.of.clone()) else { return };
-        let windows: Vec<WindowId> = self.apps.windows_of(of.id).into_iter().map(|(w, _)| w).collect();
+        let mut windows = self.popup.as_ref().map(|p| p.windows.clone()).unwrap_or_default();
+        windows.retain(|w| self.apps.key_of(*w).is_some_and(|k| Some(k) == self.apps.position(of.id)));
         match c {
             Command::CloseOne(w) => return windows::close(w), // the list stays, and the row goes with the window
             Command::Show(w) => {
@@ -789,7 +861,7 @@ impl App {
             Command::NewWindow => self.launch(&of),
             Command::CloseAll => windows.into_iter().for_each(windows::close),
             Command::ForceClose => {
-                if let Some(w) = windows.into_iter().find(|w| windows::is_hung(*w)) {
+                if let Some(w) = windows.into_iter().find(|w| windows::can_force_close(*w)) {
                     windows::force_close(w);
                 }
             }
@@ -802,7 +874,8 @@ impl App {
         self.apps.rename(key.id, self.name_of(key));
         self.config.pinned = self.apps.pin(key.id, on);
         self.apps.sweep();
-        if let Err(e) = config::save_pins(&self.config_dir, &self.config.pinned) {
+        let pin = config::Pin { name: self.name_of(key), path: key.pin.path.clone() };
+        if let Err(e) = config::change_pin(&self.config_dir, &pin, on) {
             tracing::error!("the pinned apps were not saved, so this lasts only until Frame quits: {e}");
         }
         self.redo_row();
@@ -810,6 +883,11 @@ impl App {
 
     fn listed_window_gone(&mut self, id: WindowId) {
         let Some(p) = &mut self.popup else { return };
+        if p.just_closed_one() && p.menu.rows.len() > 1 {
+            p.going.push(id);
+            window::after(self.bar, TIMER_LIST, DOUBLE_CLICK.as_millis() as u32);
+            return;
+        }
         if p.list && p.menu.gone(id) {
             if p.menu.rows.is_empty() { self.close_popup(true) } else { self.redraw_popup() }
         }
@@ -819,8 +897,15 @@ impl App {
         // A press on the bar closes an open menu, like a press anywhere else. The bar never takes the focus, so the
         // menu does not notice by itself.
         if matches!(kind, Mouse::Down | Mouse::MenuDown) {
-            self.just_closed = self.popup.as_ref().map(|p| (p.of.id, p.list));
-            self.close_popup(true);
+            let on = self.view.as_ref().and_then(|v| Some(v.keys.get(v.layout.key_at(x, y)?)?.id));
+            // The second half of the double click that opened it leaves it open.
+            let again = self.popup.as_ref().is_some_and(|p| {
+                Some(p.of.id) == on && p.list == (kind == Mouse::Down) && p.opened.elapsed() < DOUBLE_CLICK
+            });
+            if !again {
+                self.just_closed = self.popup.as_ref().map(|p| (p.of.id, p.list));
+                self.close_popup(true);
+            }
         }
         let Some(v) = &self.view else { return };
         let key = v.layout.key_at(x, y);
@@ -828,6 +913,7 @@ impl App {
             let closed = self.just_closed.take();
             if let Some(key) = key.and_then(|k| v.keys.get(k)).cloned()
                 && closed != Some((key.id, false))
+                && self.popup.is_none()
             {
                 self.open_popup(key, false);
             }

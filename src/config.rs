@@ -1,7 +1,7 @@
 //! The settings file. A person may edit it, so a mistake in it must never cost them their work.
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, RawString, Table, Value, value};
 
 const FILE: &str = "config.toml";
 
@@ -122,43 +122,78 @@ pub fn save_answer(dir: &Path, c: &Config, hide: bool) -> io::Result<()> {
     }
 }
 
-/// Replaces the pinned apps. Comments and everything else in the file stay as they are.
-pub fn save_pins(dir: &Path, pins: &[Pin]) -> io::Result<()> {
+/// Adds one app to the pinned ones in the file, or takes it out. Everything else stays as it is: comments, order, and
+/// what the person has changed since we read it.
+pub fn change_pin(dir: &Path, pin: &Pin, on: bool) -> io::Result<()> {
     let text = match fs::read_to_string(dir.join(FILE)) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
+    // A file that we could not use may still hold pins that matter to someone. Do not write what we did not read.
+    let now = parse(&text).map_err(io::Error::other)?;
     let mut file: DocumentMut = text.trim_start_matches('\u{feff}').parse().map_err(io::Error::other)?;
-    // An absent list means the default pins, so an empty one has to be written out.
-    if pins.is_empty() {
-        file["pinned"] = value(Array::new());
-        return replace(dir, &file.to_string());
+    // Without a list the default pins apply. Write them out, so that there is something to change.
+    if !file.contains_key("pinned") {
+        let list = now.pinned.iter().map(table).collect::<ArrayOfTables>();
+        file.insert("pinned", Item::ArrayOfTables(list));
     }
-    // Entries that stay keep their own tables, and with them their comments.
-    let mut old: Vec<Table> = match file.get("pinned") {
-        Some(Item::ArrayOfTables(a)) => a.iter().cloned().collect(),
-        _ => vec![],
-    };
-    let mut list = ArrayOfTables::new();
-    for p in pins {
-        let same = |t: &Table| t.get("path").and_then(Item::as_str) == Some(&p.path);
-        list.push(match old.iter().position(same) {
-            Some(i) => {
-                let mut t = old.remove(i);
-                t.set_position(None);
-                t
+    let same = |path: Option<&str>| path.is_some_and(|p| p.eq_ignore_ascii_case(&pin.path));
+    match &mut file["pinned"] {
+        Item::ArrayOfTables(list) => {
+            if on {
+                list.push(table(pin));
             }
-            None => {
-                let mut t = Table::new();
-                t["name"] = value(&p.name);
-                t["path"] = value(&p.path);
-                t
+            let mut left = String::new();
+            loop {
+                let at = list.iter().position(|t| same(t.get("path").and_then(Item::as_str)));
+                let Some(i) = at.filter(|_| !on) else { break };
+                left += comments(list.get(i).and_then(|t| t.decor().prefix()));
+                list.remove(i);
+                if let Some(next) = list.get_mut(i) {
+                    let own = next.decor().prefix().and_then(|p| p.as_str()).unwrap_or_default().to_owned();
+                    next.decor_mut().set_prefix(std::mem::take(&mut left) + &own);
+                }
             }
-        });
+            if list.is_empty() {
+                // An absent list would bring the default pins back, so an empty one has to be written out.
+                file.insert("pinned", value(Array::new()));
+            }
+            if !left.is_empty() {
+                let end = file.trailing().as_str().unwrap_or_default().to_owned();
+                file.set_trailing(format!("{end}\n{}", left.trim_start_matches('\n')));
+            }
+        }
+        Item::Value(Value::Array(list)) => {
+            let path = |v: &Value| v.as_inline_table().and_then(|t| t.get("path")?.as_str().map(str::to_owned));
+            if on {
+                let mut t = InlineTable::new();
+                t.insert("name", (&pin.name).into());
+                t.insert("path", (&pin.path).into());
+                list.push(t);
+            }
+            loop {
+                let at = list.iter().position(|v| same(path(v).as_deref()));
+                let Some(i) = at.filter(|_| !on) else { break };
+                list.remove(i);
+            }
+        }
+        _ => return Err(io::Error::other("pinned is not a list")),
     }
-    file.insert("pinned", Item::ArrayOfTables(list));
     replace(dir, &file.to_string())
+}
+
+fn table(p: &Pin) -> Table {
+    let mut t = Table::new();
+    t["name"] = value(&p.name);
+    t["path"] = value(&p.path);
+    t.decor_mut().set_prefix("\n");
+    t
+}
+
+/// The text in front of a table, if it holds more than empty lines.
+fn comments(prefix: Option<&RawString>) -> &str {
+    prefix.and_then(RawString::as_str).filter(|p| p.contains('#')).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -252,29 +287,61 @@ mod tests {
         Pin { name: name.into(), path: path.into() }
     }
 
+    fn read(d: &Path) -> String {
+        fs::read_to_string(d.join("config.toml")).unwrap()
+    }
+
+    const MINE: &str = r#"# my bar
+scene = "tide"   # the green one
+
+# work
+[[pinned]] # first
+name = "A"
+path = 'C:\a.exe'
+
+# play
+[[pinned]]
+name = "B"
+path = 'C:\b.exe'
+"#;
+
     #[test]
     fn pinning_keeps_everything_a_person_wrote() {
         let d = folder("pins");
-        let mine = "# my bar\nscene = \"tide\"   # the green one\n\n[[pinned]] # first\nname = \"A\"\npath = 'C:\\a.exe'\n\n[[pinned]]\nname = \"B\"\npath = 'C:\\b.exe'\n";
-        fs::write(d.join("config.toml"), mine).unwrap();
-        save_pins(&d, &[pin("A", r"C:\a.exe"), pin("B", r"C:\b.exe"), pin("Sổ", r"C:\c.exe")]).unwrap();
-        let now = fs::read_to_string(d.join("config.toml")).unwrap();
-        assert!(now.starts_with(mine.trim_end()), "{now}");
+        fs::write(d.join("config.toml"), MINE).unwrap();
+        change_pin(&d, &pin("Sổ", r"C:\c.exe"), true).unwrap();
+        assert!(read(&d).starts_with(MINE.trim_end()), "{}", read(&d));
         assert_eq!(load(&d).config.pinned.len(), 3);
-        save_pins(&d, &[pin("B", r"C:\b.exe")]).unwrap();
-        let now = fs::read_to_string(d.join("config.toml")).unwrap();
-        assert!(now.contains("# my bar") && now.contains("# the green one") && !now.contains("a.exe"), "{now}");
-        assert_eq!(load(&d).config.pinned, [pin("B", r"C:\b.exe")]);
+        change_pin(&d, &pin("?", r"C:\A.EXE"), false).unwrap();
+        let now = read(&d);
+        for kept in ["# my bar", "# the green one", "# work", "# play"] {
+            assert!(now.contains(kept), "{kept}: {now}");
+        }
+        assert_eq!(load(&d).config.pinned, [pin("B", r"C:\b.exe"), pin("Sổ", r"C:\c.exe")]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn what_a_person_added_meanwhile_stays() {
+        let d = folder("meanwhile");
+        fs::write(d.join("config.toml"), MINE).unwrap();
+        let old = load(&d).config;
+        let more = format!("{MINE}\n[[pinned]]\nname = 'By hand'\npath = 'hand'\n");
+        fs::write(d.join("config.toml"), more).unwrap();
+        change_pin(&d, &old.pinned[0], false).unwrap();
+        let names: Vec<_> = load(&d).config.pinned.into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["B", "By hand"]);
         fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
     fn the_last_pin_can_go_and_stays_gone() {
         let d = folder("nopins");
-        fs::write(d.join("config.toml"), "[[pinned]]\nname = 'A'\npath = 'a'\n").unwrap();
-        save_pins(&d, &[]).unwrap();
+        fs::write(d.join("config.toml"), "# only one\n[[pinned]]\nname = 'A'\npath = 'a'\n").unwrap();
+        change_pin(&d, &pin("A", "a"), false).unwrap();
         assert!(load(&d).config.pinned.is_empty(), "an absent list would mean the default pins");
-        save_pins(&d, &[pin("A", "a")]).unwrap();
+        assert!(read(&d).contains("# only one"), "{}", read(&d));
+        change_pin(&d, &pin("A", "a"), true).unwrap();
         assert_eq!(load(&d).config.pinned, [pin("A", "a")]);
         fs::remove_dir_all(d).unwrap();
     }
@@ -282,20 +349,43 @@ mod tests {
     #[test]
     fn pins_written_on_one_line_work_too() {
         let d = folder("inline");
-        fs::write(d.join("config.toml"), "size = 'large'\npinned = [{ name = 'A', path = 'a' }]\n").unwrap();
-        save_pins(&d, &[pin("A", "a"), pin("B", "b")]).unwrap();
+        let text = "size = 'large'\npinned = [\n  # the first\n  { name = 'A', path = 'a' },\n  { name = 'C', path = 'c' },\n]\n";
+        fs::write(d.join("config.toml"), text).unwrap();
+        change_pin(&d, &pin("B", "b"), true).unwrap();
+        change_pin(&d, &pin("C", "c"), false).unwrap();
         let c = load(&d).config;
-        assert_eq!((c.pinned.len(), c.size), (2, SizeChoice::Large));
+        assert_eq!((c.pinned, c.size), (vec![pin("A", "a"), pin("B", "b")], SizeChoice::Large));
+        assert!(read(&d).contains("# the first"), "{}", read(&d));
         fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
-    fn a_broken_file_is_not_touched_by_pinning() {
-        let d = folder("brokenpins");
-        fs::write(d.join("config.toml"), "scene = ").unwrap();
-        assert!(save_pins(&d, &[]).is_err());
-        assert_eq!(fs::read_to_string(d.join("config.toml")).unwrap(), "scene = ");
-        fs::remove_dir_all(d).unwrap();
+    fn without_a_list_the_default_pins_are_what_changes() {
+        for (name, text) in [("nolist", Some("scene = 'sky'\n")), ("nofile", None)] {
+            let d = folder(name);
+            if let Some(t) = text {
+                fs::write(d.join("config.toml"), t).unwrap();
+            }
+            let first = Config::default().pinned[0].clone();
+            change_pin(&d, &first, false).unwrap();
+            assert_eq!(load(&d).config.pinned, Config::default().pinned[1..]);
+            fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_we_do_not_understand_is_not_touched_by_pinning() {
+        for (name, text) in [
+            ("syntax", "scene = ".to_owned()),
+            ("scene", MINE.replace("tide", "blue")),
+            ("field", MINE.replace("scene", "scen")),
+        ] {
+            let d = folder(name);
+            fs::write(d.join("config.toml"), &text).unwrap();
+            assert!(change_pin(&d, &pin("X", "x"), true).is_err(), "{name}");
+            assert_eq!(read(&d), text);
+            fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]
