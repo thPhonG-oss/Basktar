@@ -25,6 +25,8 @@ pub struct Layout {
     pub joint: i32,
     pub body: RectI,
     pub keys: Vec<RectI>,
+    /// Size of every key, also when there are none.
+    pub key: (i32, i32),
     pub icon: i32,
     /// Clock.
     pub left: RectI,
@@ -54,6 +56,7 @@ impl Layout {
             pad,
             joint,
             keys: (0..keys).map(|i| RectI { x: joint + side + i * (key_w + gap), y, w: key_w, h: key_h }).collect(),
+            key: (key_w, key_h),
             icon: px(m.icon),
             left: RectI { x: joint + px(SIDE_PADDING), y, w: group, h: key_h },
             right: RectI { x: joint + body.w - px(SIDE_PADDING) - group, y, w: group, h: key_h },

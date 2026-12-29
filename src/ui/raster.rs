@@ -1,0 +1,261 @@
+//! Shapes drawn by formula into premultiplied BGRA pixels.
+use crate::ui::{
+    layout::{Layout, RectI},
+    tokens::*,
+};
+
+/// Premultiplied BGRA, row by row from the top.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u8>,
+}
+
+impl Image {
+    pub fn at(&self, x: i32, y: i32) -> [u8; 4] {
+        let i = ((y * self.w + x) * 4) as usize;
+        [self.px[i], self.px[i + 1], self.px[i + 2], self.px[i + 3]]
+    }
+}
+
+struct RectF {
+    cx: f32,
+    cy: f32,
+    hw: f32,
+    hh: f32,
+}
+
+/// Calls `f` at every pixel centre. It returns straight red, green, blue (0 to 255) and alpha (0 to 1).
+fn draw(w: i32, h: i32, f: impl Fn(f32, f32) -> [f32; 4]) -> Image {
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = f(x as f32 + 0.5, y as f32 + 0.5);
+            px.extend([b * a, g * a, r * a, 255.0 * a].map(|v| v.round() as u8));
+        }
+    }
+    Image { w, h, px }
+}
+
+/// How much of a pixel lies inside an edge at signed distance `d`.
+fn cover(d: f32) -> f32 {
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// Signed distance to a rounded rectangle whose corners are superellipses. Negative is inside.
+fn rounded(x: f32, y: f32, r: &RectF, rad: f32) -> f32 {
+    let (qx, qy) = ((x - r.cx).abs() - r.hw + rad, (y - r.cy).abs() - r.hh + rad);
+    if qx <= 0.0 || qy <= 0.0 {
+        return qx.max(qy) - rad;
+    }
+    let (u, v) = (qx / rad, qy / rad);
+    let f = (u.powf(CORNER_N) + v.powf(CORNER_N)).powf(1.0 / CORNER_N);
+    let slope = (u / f).powf(CORNER_N - 1.0).hypot((v / f).powf(CORNER_N - 1.0));
+    (f - 1.0) * rad / slope
+}
+
+/// Signed distance to a plain rectangle given by its left, top, width and height.
+fn boxed(x: f32, y: f32, [l, t, w, h]: [f32; 4]) -> f32 {
+    let (qx, qy) = ((x - l - w / 2.0).abs() - w / 2.0, (y - t - h / 2.0).abs() - h / 2.0);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)
+}
+
+/// The bar with its joints and hairline, as large as the window.
+pub fn bar(l: &Layout) -> Image {
+    let (w, h, joint) = (l.w as f32, l.h as f32, l.joint as f32);
+    // The body runs on below the screen, so it has no bottom edge.
+    let (top, bottom) = (l.pad as f32, h + 100.0);
+    let body = RectF { cx: w / 2.0, cy: (top + bottom) / 2.0, hw: l.body.w as f32 / 2.0, hh: (bottom - top) / 2.0 };
+    draw(l.w, l.h, |x, y| {
+        let mut d = rounded(x, y, &body, BAR_RADIUS * l.scale);
+        let from_side = x.min(w - x);
+        if from_side < joint && y >= h - joint {
+            d = d.min(joint - from_side.hypot(y - (h - joint)));
+        }
+        let black = cover(d);
+        let line = HAIRLINE_ALPHA * cover(d - HAIRLINE * l.scale) * (1.0 - black);
+        let alpha = black + line;
+        let white = if alpha > 0.0 { 255.0 * line / alpha } else { 0.0 };
+        [white, white, white, alpha]
+    })
+}
+
+fn gradient(stops: &[(Rgb, f32)], at: f32) -> [f32; 3] {
+    let i = stops.iter().skip(1).position(|s| at <= s.1).unwrap_or(stops.len() - 2);
+    let ((Rgb(a), from), (Rgb(b), to)) = (stops[i], stops[i + 1]);
+    let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+    [0, 1, 2].map(|c| a[c] as f32 + (b[c] as f32 - a[c] as f32) * t)
+}
+
+pub fn key(l: &Layout, hover: bool) -> Image {
+    let (w, h) = (l.key.0 as f32, l.key.1 as f32);
+    let shape = RectF { cx: w / 2.0, cy: h / 2.0, hw: w / 2.0, hh: h / 2.0 };
+    let stops: &[(Rgb, f32)] = if hover { &KEY_HOVER } else { &KEY_GRADIENT };
+    draw(l.key.0, l.key.1, |x, y| {
+        let top_line = 0.2 * cover(y - 0.5 * l.scale);
+        let [r, g, b] = gradient(stops, y / h).map(|c| c + (255.0 - c) * top_line);
+        [r, g, b, cover(rounded(x, y, &shape, KEY_RADIUS * l.scale))]
+    })
+}
+
+/// Light leaking out from under a running app's key. Its top edge belongs at the key's bottom edge.
+pub fn strip(scale: f32, glow: Rgb) -> Image {
+    let reach = 2.0 * LIGHT_FALLOFF;
+    let (w, h) = (LIGHT_W + 2.0 * reach, LIGHT_OFFSET + LIGHT_H + reach);
+    let [r, g, b] = glow.0.map(f32::from);
+    draw((w * scale).round() as i32, (h * scale).round() as i32, |x, y| {
+        let d = boxed(x / scale, y / scale, [reach, LIGHT_OFFSET, LIGHT_W, LIGHT_H]).max(0.0);
+        [r, g, b, (-d * d / LIGHT_FALLOFF).exp()]
+    })
+}
+
+/// Battery glyph in a 20 by 20 box.
+pub fn battery(scale: f32, percent: u8) -> Image {
+    let size = (20.0 * scale).round() as i32;
+    let level = 10.4 * f32::from(percent.min(100)) / 100.0;
+    draw(size, size, |x, y| {
+        let (x, y) = (x / scale, y / scale);
+        let outline = boxed(x, y, [1.8, 6.0, 14.0, 8.0]).abs() - 0.8;
+        let tip = boxed(x, y, [18.2, 8.6, 0.0, 2.8]) - 0.8;
+        let fill = boxed(x, y, [3.6, 7.8, level, 4.4]);
+        [255.0, 255.0, 255.0, cover(outline.min(tip).min(fill) * scale)]
+    })
+}
+
+/// The visible part as rectangles, for a window region.
+pub fn region(i: &Image) -> Vec<RectI> {
+    let mut out: Vec<RectI> = vec![];
+    for y in 0..i.h {
+        let mut x = 0;
+        while x < i.w {
+            let start = x;
+            while x < i.w && i.at(x, y)[3] > 0 {
+                x += 1;
+            }
+            if x > start {
+                match out.last_mut() {
+                    Some(r) if (r.x, r.w, r.y + r.h) == (start, x - start, y) => r.h += 1,
+                    _ => out.push(RectI { x: start, y, w: x - start, h: 1 }),
+                }
+            }
+            x += 1;
+        }
+    }
+    out
+}
+
+/// Some shell icons come back with straight alpha. A colour brighter than its alpha proves it.
+pub fn premultiply(px: &mut [u8]) {
+    if px.as_chunks::<4>().0.iter().any(|p| p[..3].iter().any(|c| *c > p[3])) {
+        for p in px.as_chunks_mut::<4>().0 {
+            let a = u32::from(p[3]);
+            for c in &mut p[..3] {
+                *c = (u32::from(*c) * a / 255) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::SizeChoice, ui::tokens::metrics};
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const CLEAR: [u8; 4] = [0; 4];
+
+    fn five_keys() -> Layout {
+        Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 5)
+    }
+
+    #[test]
+    fn bar_is_black_down_to_the_screen_edge() {
+        let b = bar(&five_keys());
+        assert_eq!((b.at(248, 56), b.at(248, 1)), (BLACK, BLACK));
+    }
+
+    #[test]
+    fn hairline_sits_just_outside() {
+        assert_eq!(bar(&five_keys()).at(248, 0), [69; 4]);
+    }
+
+    #[test]
+    fn joints_curve_into_the_edge() {
+        let b = bar(&five_keys());
+        assert_eq!((b.at(21, 56), b.at(0, 40)), (BLACK, CLEAR));
+    }
+
+    #[test]
+    fn left_and_right_mirror() {
+        let b = bar(&five_keys());
+        for y in 0..b.h {
+            for x in 0..b.w {
+                assert_eq!(b.at(x, y), b.at(b.w - 1 - x, y), "at {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn corners_are_squarer_than_a_circle() {
+        // The edge of a 24 px corner crosses the diagonal 18.29 from its centre. A circle would cross at 16.97.
+        let d = |v: f32| rounded(24.0 - v, 24.0 - v, &RectF { cx: 50.0, cy: 50.0, hw: 50.0, hh: 50.0 }, 24.0);
+        assert!(d(18.2) < 0.0 && d(18.4) > 0.0, "{} {}", d(18.2), d(18.4));
+    }
+
+    #[test]
+    fn key_gradient_passes_through_its_middle_stop() {
+        let p = key(&five_keys(), false).at(24, 26);
+        for (a, b) in p.iter().zip([0x22u8, 0x1F, 0x1D, 255]) {
+            assert!(a.abs_diff(b) <= 1, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn hovered_key_is_lighter() {
+        let l = five_keys();
+        assert!(key(&l, true).at(24, 20)[0] > key(&l, false).at(24, 20)[0] + 5);
+    }
+
+    #[test]
+    fn region_covers_exactly_what_is_visible() {
+        let b = bar(&five_keys());
+        let rects = region(&b);
+        for y in 0..b.h {
+            for x in 0..b.w {
+                assert_eq!(rects.iter().any(|r| r.contains(x, y)), b.at(x, y)[3] > 0, "at {x},{y}");
+            }
+        }
+        assert!(rects.len() < 60, "{}", rects.len());
+    }
+
+    #[test]
+    fn running_light_is_brightest_under_the_key() {
+        let s = strip(1.0, Rgb([255, 210, 168]));
+        let alpha = |y| s.at(s.w / 2, y)[3];
+        assert!(
+            alpha(1) > 240 && alpha(1) > alpha(4) && alpha(s.h - 1) < 12,
+            "{:?}",
+            (0..s.h).map(alpha).collect::<Vec<_>>()
+        );
+        assert!(s.at(0, 1)[3] < 12);
+    }
+
+    #[test]
+    fn battery_level_fills_left_to_right() {
+        // At scale 5 the level is x 18..70, y 39..61.
+        let half = battery(5.0, 50);
+        assert_eq!((half.at(30, 50), half.at(60, 50)), ([255; 4], CLEAR));
+        let full = battery(5.0, 100);
+        assert_eq!((full.at(30, 50), full.at(60, 50)), ([255; 4], [255; 4]));
+    }
+
+    #[test]
+    fn straight_alpha_is_premultiplied_once() {
+        let mut a = [200, 100, 50, 128];
+        premultiply(&mut a);
+        assert_eq!(a, [100, 50, 25, 128]);
+        premultiply(&mut a);
+        assert_eq!(a, [100, 50, 25, 128]);
+    }
+}
