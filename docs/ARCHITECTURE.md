@@ -81,7 +81,7 @@ For a pin that names an application ID, a worker asks the shell for the executab
 | Store apps hosted by `ApplicationFrameHost` | Built, **not tested**. The child window can appear late; the title event that follows is used to look again. |
 | Browser web apps | Unit tested. Not tried with a real one. |
 | Elevated apps | Reading the path should work. If Windows refuses to minimize or raise one, that is logged and nothing else changes. **Not tested.** |
-| Hung apps | Tested with a frozen process in front, behind and minimized: the bar answered in about 20 ms. Only calls that do not wait are used. |
+| Hung apps | Tested with a frozen process in front, behind and minimized: the bar answered in about 20 ms. Only calls that do not wait are used. Windows hides a window that hangs and shows a stand-in of class `Ghost`; the app keeps its key, and the stand-in gets none. |
 | Reused window handles | A window is dropped on `HIDE` and `DESTROY`, so a reused handle starts as a new window |
 | Splash screens and very short windows | Twenty windows in two seconds leave nothing behind. The row changes at most every 30 ms. An empty key waits 400 ms, so a splash screen that closes before the real window opens does not make it blink. |
 | Dialogs | Tested. A dialog counts as its owner. Do not use `GA_ROOTOWNER` for that: it stops at owned windows that are not popups, which includes every WinForms dialog. |
@@ -102,6 +102,12 @@ When a foreground event arrives, `GetForegroundWindow` can still name the previo
 One window per monitor for the bar, plus an invisible 2 px strip on the bottom edge (TD-7). In Phase 1 the window is just the bar, with a region that follows its shape. When panels arrive in Phase 3 it becomes as tall as the open launcher; an animated clip decides how much shows, and the region keeps the hidden part from taking clicks.
 
 The bar, from back to front: black, keys, light under running apps, one sliding light, icons, text. DWM composes and animates it. Our process only wakes to change a property.
+
+## Menus and names
+
+Menus and window lists share one window, made when first needed. It takes the focus, unlike the bar. So a click elsewhere or Esc closes it, and nothing has to watch the whole desktop. When it closes by itself it gives the focus back first and hides second, because Windows lets a program pass on the focus only while it has it. While it is open, "the window in front" means the one from before.
+
+The name of an app has a small window of its own that never takes the focus.
 
 ## Monitors and DPI
 

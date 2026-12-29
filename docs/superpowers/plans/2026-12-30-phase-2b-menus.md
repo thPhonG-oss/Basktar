@@ -32,32 +32,32 @@ Those of [phase 1](2026-12-29-phase-1-visual-taskbar.md#global-constraints) and 
 
 **Interfaces:** `Command { NewWindow, Pin, Unpin, CloseAll, ForceClose, Show(WindowId), CloseOne(WindowId) }`; `Row { Item { text, glyph: Option<Glyph>, command, tone }, Line, Note(String), Window { title, state, command } }`; `Menu { rows, over: Option<usize> }` with `app(pinned, windows: usize, hung) -> Menu`, `list(Vec<(WindowId, String, WindowState)>) -> Menu`, `key(&mut self, Key) -> Option<Command>`, `point(&mut self, Option<usize>)`, `gone(&mut self, WindowId)`.
 
-- [ ] Tests: exact rows for closed, running with one and three windows, pinned and not, hung; arrows skip lines and notes and wrap; Enter chooses, with nothing chosen it does nothing; an empty title shows the app's name; ten rows at most are visible.
+- [x] Tests: exact rows for closed, running with one and three windows, pinned and not, hung; arrows skip lines and notes and wrap; Enter chooses, with nothing chosen it does nothing; an empty title shows the app's name; ten rows at most are visible.
 
 ### Task 2: Shape and layout
 
 **Files:** Modify `ui/layout.rs`, `ui/raster.rs`, `ui/tokens.rs`, `ui/scene/text.rs`.
 
-- [ ] `PopupLayout::new(rows, width, scale, key_centre, screen)`: body, joints, row rectangles; clamped to the screen with the joint kept. `raster::popup`, `raster::glyph(Plus | Pin | Close)`, `Type::line` with a maximum width and an ellipsis. Tests for each, at 100% and 125%.
+- [x] `PopupLayout::new(rows, width, scale, key_centre, screen)`: body, joints, row rectangles; clamped to the screen with the joint kept. `raster::popup`, `raster::glyph(Plus | Pin | Close)`, `Type::line` with a maximum width and an ellipsis. Tests for each, at 100% and 125%.
 
 ### Task 3: The popup window
 
 **Files:** Create `src/platform/popup.rs`, `src/ui/scene/popup.rs`, `tests/win/menu.ps1`. Modify `window.rs`, `app.rs`.
 
-- [ ] Opens on right click, rises 300 ms by a clip, contents fade 160 ms, reduced motion fades 80 ms. Closes on Esc, focus loss, a choice, a second right click, full screen, display change and row change. Test with real clicks.
+- [x] Opens on right click, rises 300 ms by a clip, contents fade 160 ms, reduced motion fades 80 ms. Closes on Esc, focus loss, a choice, a second right click, full screen, display change and row change. Test with real clicks.
 
 ### Task 4: Window list and close
 
-- [ ] Click on an app with several windows. Close button per row (`WM_CLOSE`, posted). Force close ends the process only if it still hangs at that moment.
+- [x] Click on an app with several windows. Close button per row (`WM_CLOSE`, posted). Force close ends the process only if it still hangs at that moment.
 
 ### Task 5: Pinning
 
-- [ ] `config::set_pins` with `toml_edit`. Tests: comments and unknown spacing survive; file missing; file broken: the change holds for this run and says so in the log.
+- [x] `config::set_pins` with `toml_edit`. Tests: comments and unknown spacing survive; file missing; file broken: the change holds for this run and says so in the log.
 
 ### Task 6: Name
 
-- [ ] 400 ms after the mouse rests, at once on the next key; hidden by press, menu, leave. Its window ignores the mouse.
+- [x] 400 ms after the mouse rests, at once on the next key; hidden by press, menu, leave. Its window ignores the mouse.
 
 ### Task 7: Close
 
-- [ ] All scripts, budgets, docs, review, merge.
+- [x] All scripts, budgets, docs, review, merge.
