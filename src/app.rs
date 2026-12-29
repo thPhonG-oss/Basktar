@@ -66,6 +66,9 @@ pub enum Event {
 
 const TIMER_SETTLE: usize = 1;
 const TIMER_MINUTE: usize = 2;
+const TIMER_SPACE: usize = 3;
+/// A timer only fires once the queue is empty, so cached icons come first however short this is.
+const SPACE_MS: u32 = 50;
 /// Plus the key. One timer for each light.
 const TIMER_LIGHT: usize = 1000;
 /// How long a clicked app may take to open before its light goes out.
@@ -100,6 +103,8 @@ pub struct App {
     gfx: Gfx,
     view: Option<View>,
     space: Option<AppBar>,
+    /// Where the space reserved for the bar ends.
+    granted: Option<i32>,
     /// The strip on the screen edge. Only when the Windows taskbar hides itself.
     edge: Option<HWND>,
     guard: Option<Guard>,
@@ -121,6 +126,7 @@ impl App {
             gfx: Gfx::new()?,
             view: None,
             space: None,
+            granted: None,
             edge,
             guard: None,
             _battery: BatteryNotice::new(bar)
@@ -152,19 +158,20 @@ impl App {
                 self.full_screen = on && self.view.as_ref().is_some_and(|v| appbar::front_covers(&v.monitor.rect));
                 self.reveal();
             }
-            Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE, .. } => self.place(),
+            Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE, .. } => self.reserve(),
             Event::AppBar { .. } => {}
             Event::ShellRestarted => {
                 tracing::info!("the Windows shell has restarted");
                 self.space = None;
                 self.guard = None;
-                self.place();
+                self.reserve();
             }
             Event::TaskbarMoved(taskbar) => {
                 if let Some(g) = &self.guard {
                     g.taskbar_moved(taskbar);
                 }
             }
+            Event::Timer(TIMER_SPACE) => self.reserve(),
             Event::Timer(TIMER_MINUTE) | Event::TimeChanged => self.show_clock(),
             Event::BatteryChanged => self.show_battery(),
             Event::SettingChanged => {
@@ -221,13 +228,25 @@ impl App {
         self.draw(|s, g| s.set_battery(g, level));
     }
 
-    /// Reserves space and puts the bar on it.
-    fn place(&mut self) {
+    /// Reserves space under the bar and moves to where it was given.
+    ///
+    /// Windows holds up every window on the desktop for about half a second when the work area changes, so this
+    /// waits until the bar and its icons are on screen.
+    fn reserve(&mut self) {
         let Some(v) = &self.view else { return };
         let space = self.space.get_or_insert_with(|| AppBar::register(self.bar));
+        self.granted = Some(space.update(v.monitor.rect, v.layout.body.h));
+        self.place();
+    }
+
+    fn place(&mut self) {
+        let Some(v) = &self.view else { return };
         let screen = v.monitor.rect;
-        let granted = space.update(screen, v.layout.body.h);
-        let bottom = if self.edge.is_some() { screen.bottom } else { granted };
+        // Before anything is reserved, the end of the work area is where it will be.
+        let bottom = match self.edge {
+            Some(_) => screen.bottom,
+            None => self.granted.unwrap_or_else(|| monitor::work_bottom(&screen)),
+        };
         if let Err(e) = window::place(self.bar, v.layout.w, v.layout.h, &v.region, &v.monitor.rect, bottom) {
             tracing::error!("the bar could not be moved: {e}");
         }
@@ -332,6 +351,7 @@ impl App {
     fn rebuild(&mut self) -> Result<()> {
         self.view = None;
         self.guard = None;
+        self.granted = None;
         for m in monitor::list() {
             tracing::info!(
                 "monitor {} {}x{} at {},{} dpi {}",
@@ -374,6 +394,7 @@ impl App {
         self.show_battery();
         self.place();
         self.reveal();
+        window::after(self.bar, TIMER_SPACE, SPACE_MS);
         Ok(())
     }
 }

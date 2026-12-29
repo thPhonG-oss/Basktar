@@ -1,6 +1,6 @@
 # Draws the bar over our own backdrop, captures only that part of the screen, and saves it enlarged.
 # look.ps1 -Grounds ember,sky,#151416 -Dpi 96 -Size auto   ->  target\look\<ground>-<dpi>-<size>.png
-param([string]$Grounds = 'ember,sky,#151416', [int]$Dpi = 96, [string]$Size = 'auto', [int]$Zoom = 4, [string]$Extra = '', [int]$HoverKey = -1, [string]$Tag = '')
+param([string]$Grounds = 'ember,sky,#151416', [int]$Dpi = 96, [string]$Size = 'auto', [int]$Zoom = 4, [string]$Extra = '', [int]$HoverKey = -1, [switch]$Click, [string]$Tag = '')
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $out = "$PSScriptRoot\..\..\target\look"; [void](New-Item -ItemType Directory -Force $out)
@@ -22,7 +22,7 @@ try {
     $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000)
     [void](Wait-Until { (Get-Log) -match 'icons_ms' } 1500)
     $r = [W]::Rect((Get-Bar))
-    if ($HoverKey -ge 0) { $k = $Dpi / 96; [W]::Go([int]($r.l + (116 + 54 * $HoverKey + 24) * $k), $r.b - [int](28 * $k)); Start-Sleep -Milliseconds 300 }
+    if ($HoverKey -ge 0) { $k = $Dpi / 96; [W]::Go([int]($r.l + (116 + 54 * $HoverKey + 24) * $k), $r.b - [int](28 * $k)); Start-Sleep -Milliseconds 300; if ($Click -and [W]::At([int]($r.l + (116 + 54 * $HoverKey + 24) * $k), $r.b - [int](28 * $k)) -eq 'FrameBar') { [W]::Down(); [W]::Up(); Start-Sleep -Milliseconds 200 } }
     # Reserving space makes Windows rearrange other windows, so put the backdrop back directly under the bar.
     [W]::Under($form.Handle, (Get-Bar)); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
     $strange = foreach ($x in ($r.l - 10), $r.l, (($r.l + $r.r) / 2), $r.r, ($r.r + 10)) { foreach ($y in ($r.t - 12), ($r.t - 3)) { $at = [W]::At([int]$x, $y); if ($at -notlike 'WindowsForms*' -and $at -ne 'FrameBar') { $at } } }

@@ -69,6 +69,14 @@ pub fn list() -> Vec<Monitor> {
     found.into_iter().filter_map(Monitor::read).collect()
 }
 
+/// Where the space for ordinary windows ends on this screen, as reserved by everyone together.
+pub fn work_bottom(screen: &RECT) -> i32 {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: the struct states its own size.
+    let known = unsafe { GetMonitorInfoW(MonitorFromRect(screen, MONITOR_DEFAULTTONEAREST), &mut info) };
+    if known.as_bool() { info.rcWork.bottom } else { screen.bottom }
+}
+
 /// The wanted monitor, or the primary one while it is away.
 pub fn choose<'a>(all: &'a [Monitor], wanted: &str) -> Option<&'a Monitor> {
     all.iter().find(|m| m.id == wanted).or_else(|| all.iter().find(|m| m.primary)).or(all.first())

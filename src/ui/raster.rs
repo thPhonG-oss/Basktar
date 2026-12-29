@@ -106,7 +106,7 @@ pub fn strip(scale: f32, glow: Rgb) -> Image {
     let [r, g, b] = glow.0.map(f32::from);
     draw((w * scale).round() as i32, (h * scale).round() as i32, |x, y| {
         let d = boxed(x / scale, y / scale, [reach, LIGHT_OFFSET, LIGHT_W, LIGHT_H]).max(0.0);
-        [r, g, b, (-d * d / LIGHT_FALLOFF).exp()]
+        [r, g, b, (-3.0 * d / LIGHT_FALLOFF).exp()]
     })
 }
 
@@ -238,6 +238,7 @@ mod tests {
             "{:?}",
             (0..s.h).map(alpha).collect::<Vec<_>>()
         );
+        assert!(alpha(3) < 110, "a soft glow, not a bar: {}", alpha(3));
         assert!(s.at(0, 1)[3] < 12);
     }
 
