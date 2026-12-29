@@ -1,5 +1,6 @@
 # On every connected monitor: right size, centred, on the bottom edge, no stolen focus, clicks only on the visible shape.
 . "$PSScriptRoot\common.ps1" @args
+$env:FRAME_LOG = 'debug'
 try {
   Set-Config "hide_windows_taskbar = false`n"
   $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000); Stop-Frame; [void]$p.WaitForExit(3000)
@@ -13,7 +14,9 @@ try {
     $p = Start-Frame
     $shown = Wait-Until { (Get-Log) -match 'visible_ms' } 3000
     $r = [W]::Rect((Get-Bar))
-    $want = switch ($m.dpi) { 96 { '496x57' } 120 { '624x71' } default { "$($r.w)x$($r.h)" } }
+    # The width depends on how many apps are open besides the five pinned ones.
+    [void](Wait-Until { (Get-Log) -match 'row ' } 2000); $keys = [int](((Get-Log) -match 'row (\d+)')[-1] -replace '.*row (\d+).*', '$1'); $r = [W]::Rect((Get-Bar))
+    $want = switch ($m.dpi) { 96 { "$(226 + 54 * $keys)x57" } 120 { "$(284 + 68 * $keys)x71" } default { "$($r.w)x$($r.h)" } }
     Check "$n size" ($shown -and "$($r.w)x$($r.h)" -eq $want) "$r"
     Check "$n centred" ([Math]::Abs(($r.l + $r.r) / 2 - ($m.x + $m.w / 2)) -le 1)
     Check "$n focus stays" ([W]::GetForegroundWindow() -eq $front)

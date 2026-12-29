@@ -15,8 +15,8 @@ try {
   Set-Config $pins
   $p = Start-Frame
   Check 'all keys are dressed' (Wait-Until { (Get-Log) -match 'icons_ms' } 8000) "first start $(Get-Ms 'icons_ms') ms"
-  Check 'the missing app is named once' (@((Get-Log) -match 'no icon for Gone').Count -eq 1)
-  Check 'four icons are cached' (@(Get-ChildItem "$env:FRAME_HOME\icons\*.bgra").Count -eq 4)
+  Check 'the missing app is named once' (@((Get-Log) -match 'no icon for .*gone.exe').Count -eq 1)
+  Check 'the four pinned icons are cached' (@(Get-ChildItem "$env:FRAME_HOME\icons\*.bgra").Count -ge 4)
   Stop-Frame; [void]$p.WaitForExit(3000)
   Remove-Item "$env:FRAME_HOME\frame.log"
   Set-Config ($pins -replace '.*gone.exe.*\r?\n', '')

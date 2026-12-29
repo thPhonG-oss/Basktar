@@ -16,6 +16,10 @@ pub const HAIRLINE: f32 = 0.8;
 pub const HAIRLINE_ALPHA: f32 = 0.34;
 /// Exponent of the superellipse corners: 2^1.35.
 pub const CORNER_N: f32 = 2.549;
+/// Line around the active key.
+pub const RING_WIDTH: f32 = 1.25;
+pub const HALO_BLUR: f32 = 13.0;
+pub const HALO_SPREAD: f32 = 1.5;
 pub const LIGHT_W: f32 = 28.0;
 pub const LIGHT_H: f32 = 1.2;
 pub const LIGHT_FALLOFF: f32 = 3.0;
@@ -32,16 +36,23 @@ pub struct Rgb(pub [u8; 3]);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub glow: Rgb,
+    pub halo: Halo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Halo {
+    pub rgb: Rgb,
+    pub alpha: f32,
 }
 
 pub fn palette(scene: SceneChoice, windows_is_light: bool) -> Palette {
-    let glow = match (scene, windows_is_light) {
-        (SceneChoice::Sky, _) | (SceneChoice::Auto, true) => [0xCD, 0xEE, 0xFF],
-        (SceneChoice::Dune, _) => [0xFF, 0xF1, 0xDF],
-        (SceneChoice::Tide, _) => [0xA6, 0xF5, 0xDD],
-        (SceneChoice::Ember, _) | (SceneChoice::Auto, false) => [0xFF, 0xD2, 0xA8],
+    let (glow, halo, alpha) = match (scene, windows_is_light) {
+        (SceneChoice::Sky, _) | (SceneChoice::Auto, true) => ([0xCD, 0xEE, 0xFF], [150, 220, 255], 0.60),
+        (SceneChoice::Dune, _) => ([0xFF, 0xF1, 0xDF], [255, 222, 184], 0.55),
+        (SceneChoice::Tide, _) => ([0xA6, 0xF5, 0xDD], [90, 232, 190], 0.55),
+        (SceneChoice::Ember, _) | (SceneChoice::Auto, false) => ([0xFF, 0xD2, 0xA8], [255, 150, 75], 0.62),
     };
-    Palette { glow: Rgb(glow) }
+    Palette { glow: Rgb(glow), halo: Halo { rgb: Rgb(halo), alpha } }
 }
 
 /// The dimensions that change with the bar's size.
@@ -98,6 +109,9 @@ mod tests {
             ("SIDE_INNER", SIDE_INNER, &bar["sideInner"]),
             ("HAIRLINE", HAIRLINE, &t["hairline"]["width"]),
             ("CORNER_N", CORNER_N, &t["cornerShape"]["exponent"]),
+            ("RING_WIDTH", RING_WIDTH, &t["light"]["ringWidth"]),
+            ("HALO_BLUR", HALO_BLUR, &t["light"]["haloBlur"]),
+            ("HALO_SPREAD", HALO_SPREAD, &t["light"]["haloSpread"]),
             ("LIGHT_W", LIGHT_W, &t["light"]["running"]["width"]),
             ("LIGHT_H", LIGHT_H, &t["light"]["running"]["height"]),
             ("LIGHT_FALLOFF", LIGHT_FALLOFF, &t["light"]["running"]["falloff"]),
@@ -124,7 +138,10 @@ mod tests {
             (SceneChoice::Tide, "tide"),
             (SceneChoice::Ember, "ember"),
         ] {
-            assert_eq!(palette(choice, false).glow, hex(&t["scene"][name]["glow"]), "{name}");
+            let p = palette(choice, false);
+            assert_eq!(p.glow, hex(&t["scene"][name]["glow"]), "{name}");
+            let Halo { rgb: Rgb([r, g, b]), alpha } = p.halo;
+            assert_eq!(t["scene"][name]["halo"], format!("rgba({r},{g},{b},.{:.0})", alpha * 100.0), "{name}");
         }
         for (stops, name) in [(&KEY_GRADIENT[..], "gradient"), (&KEY_HOVER[..], "hover")] {
             let file = t["key"][name].as_array().unwrap();

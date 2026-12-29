@@ -22,7 +22,7 @@ try {
   Go-Key 1; [W]::Up(); Start-Sleep -Milliseconds 400
   Check 'letting go elsewhere starts nothing' (!(New-Charmap) -and !((Get-Log) -match 'launch'))
   Go-Key 1; [W]::Down(); [W]::Up()
-  Check 'a missing app is logged' (Wait-Until { (Get-Log) -match 'Gone did not launch' } 3000)
+  Check 'a missing app is logged' (Wait-Until { (Get-Log) -match 'gone.exe did not launch' } 3000)
   Check 'without a dialog' ([W]::GetForegroundWindow() -eq $front)
   Go-Key 0; [W]::Down(); [W]::Up()
   [void](Wait-Until { (New-Charmap).Count -ge 1 -and (New-Charmap)[0].MainWindowHandle -ne 0 } 5000)

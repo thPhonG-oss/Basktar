@@ -1,31 +1,40 @@
 //! Owns everything and routes events. Runs only on the UI thread.
 use crate::{
-    config::Config,
+    config::{Config, Pin},
     home::Home,
-    model::pointer::{Input, Pointer},
+    model::{
+        apps::{Action, Apps, Change, Light, Window, WindowId},
+        pointer::{Input, Pointer},
+    },
     platform::{
-        appbar::{self, AppBar, FrontWatch},
+        appbar::{self, AppBar},
         icons,
         launch::{self, Outcome},
         monitor::{self, Monitor},
         status::{self, BatteryNotice},
         taskbar::Guard,
         window::{self, Mouse, Sender},
+        windows::{self, Notice, Tracker},
     },
     ui::{
         layout::{Layout, RectI},
         raster,
-        scene::{Scene, gfx::Gfx},
+        scene::{Canvas, Scene, gfx::Gfx},
         tokens::{self, Palette},
     },
 };
-use std::{ops::ControlFlow, path::PathBuf};
-use windows::{
+use ::windows::{
     Win32::{
         Foundation::HWND,
         UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE},
     },
     core::Result,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::ControlFlow,
+    path::PathBuf,
+    time::{Duration, Instant},
 };
 
 /// Everything that can happen to Frame. Sent through the UI thread's own Windows queue.
@@ -38,8 +47,10 @@ pub enum Event {
         code: u32,
     },
     ShellRestarted,
-    /// Another window came to the front.
-    FrontChanged,
+    /// The program file behind each pinned app, where there is one.
+    Targets(Vec<Option<String>>),
+    /// Something happened to another app's window.
+    Window(Notice),
     TimeChanged,
     BatteryChanged,
     /// Some Windows setting. There is no telling which.
@@ -53,15 +64,17 @@ pub enum Event {
         x: i32,
         y: i32,
         at: u32,
+        /// Asks for another window of the app.
+        extra: bool,
     },
     Launched {
-        key: usize,
+        path: String,
         outcome: Outcome,
     },
     /// Premultiplied BGRA, or why there is none.
     Icon {
-        generation: u32,
-        key: usize,
+        path: String,
+        px: i32,
         result: std::result::Result<Vec<u8>, String>,
     },
 }
@@ -71,10 +84,12 @@ const TIMER_MINUTE: usize = 2;
 const TIMER_SPACE: usize = 3;
 /// A timer only fires once the queue is empty, so cached icons come first however short this is.
 const SPACE_MS: u32 = 50;
-/// Plus the key. One timer for each light.
-const TIMER_LIGHT: usize = 1000;
+const TIMER_LAUNCH: usize = 4;
+const TIMER_ROW: usize = 5;
 /// How long a clicked app may take to open before its light goes out.
 const LAUNCH_MS: u32 = 8000;
+/// Windows that come and go faster than this never change the row.
+const ROW_MS: u32 = 30;
 /// Height of the strip that keeps the mouse off the hidden Windows taskbar.
 const EDGE: f32 = 2.0;
 /// Displays arrive one message at a time. Wait until they stop.
@@ -88,8 +103,18 @@ struct View {
     scene: Scene,
     /// The visible part of the window.
     region: Vec<RectI>,
-    /// Which keys show an icon or its stand-in.
-    dressed: Vec<bool>,
+    /// The app on each key.
+    pins: Vec<Pin>,
+    /// More apps are open than fit.
+    full: bool,
+}
+
+/// An app that was clicked and has not shown a window yet.
+struct Launching {
+    path: String,
+    until: Instant,
+    /// What was in front at the click. If something else is by now, the person has moved on.
+    front: Option<WindowId>,
 }
 
 /// What the bar takes from Windows settings.
@@ -103,7 +128,21 @@ pub struct App {
     config: Config,
     bar: HWND,
     gfx: Gfx,
+    canvas: Option<Canvas>,
     view: Option<View>,
+    apps: Apps,
+    _tracker: Option<Tracker>,
+    /// The row of keys is out of date, and a timer is running to redo it.
+    row_due: bool,
+    launching: Vec<Launching>,
+    /// Apps that could not be started, by path.
+    failed: HashSet<String>,
+    /// Icons by path, at the size in use. None for an app without one.
+    icons: HashMap<String, Option<Vec<u8>>>,
+    icons_px: i32,
+    /// Apps whose icon has been asked for at this size.
+    icons_asked: HashSet<String>,
+    icons_ready: bool,
     space: Option<AppBar>,
     /// Where the space reserved for the bar ends.
     granted: Option<i32>,
@@ -113,21 +152,29 @@ pub struct App {
     _battery: Option<BatteryNotice>,
     /// The window that covers the whole monitor. The bar stays out of its way.
     full_screen: Option<HWND>,
-    _front: Option<FrontWatch>,
     pointer: Pointer,
-    /// Goes up with every rebuild, so that late icons of an older size are recognised.
-    generation: u32,
     icon_cache: PathBuf,
 }
 
 impl App {
     /// With an `edge` window the bar takes the very edge of the screen. Without one it sits above the Windows taskbar.
     pub fn new(home: &Home, config: Config, bar: HWND, edge: Option<HWND>) -> Result<Self> {
+        let apps = Apps::new(&config.pinned, &[]);
         let mut app = Self {
             config,
             bar,
             gfx: Gfx::new()?,
+            canvas: None,
             view: None,
+            apps,
+            _tracker: None,
+            row_due: false,
+            launching: vec![],
+            failed: HashSet::new(),
+            icons: HashMap::new(),
+            icons_px: 0,
+            icons_asked: HashSet::new(),
+            icons_ready: false,
             space: None,
             granted: None,
             edge,
@@ -136,16 +183,18 @@ impl App {
                 .inspect_err(|e| tracing::error!("the battery level will not be updated: {e}"))
                 .ok(),
             full_screen: None,
-            _front: FrontWatch::new(Sender::new(bar))
-                .inspect_err(|e| tracing::error!("full screen windows may go unnoticed: {e}"))
-                .ok(),
             pointer: Pointer::default(),
-            generation: 0,
             icon_cache: home.data.join("icons"),
         };
+        // Listen first, look second, so that nothing falls in between.
+        app._tracker = Tracker::start(Sender::new(bar))
+            .inspect_err(|e| tracing::error!("open windows are not followed: {e}"))
+            .ok();
+        app.look_around(&[]);
         app.rebuild()?;
         window::wait_for_frame();
         tracing::info!("visible_ms={}", status::age_ms());
+        windows::find_targets(app.config.pinned.iter().map(|p| p.path.clone()).collect(), Sender::new(bar));
         Ok(app)
     }
 
@@ -160,9 +209,9 @@ impl App {
                 self.show_looks();
                 window::after(self.bar, TIMER_SETTLE, SETTLE_MS);
             }
-            Event::AppBar { code: ABN_FULLSCREENAPP } | Event::FrontChanged => {
-                self.reveal();
-            }
+            Event::Targets(targets) => self.look_around(&targets),
+            Event::Window(n) => self.window(n),
+            Event::AppBar { code: ABN_FULLSCREENAPP } => self.reveal(),
             Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE } => self.reserve(),
             Event::AppBar { .. } => {}
             Event::ShellRestarted => {
@@ -191,24 +240,27 @@ impl App {
                     return ControlFlow::Break(Err(e));
                 }
             }
-            Event::Timer(id) if id >= TIMER_LIGHT => {
-                let key = id - TIMER_LIGHT;
-                self.draw(|s, g| s.set_light(g, key, false));
+            Event::Timer(TIMER_LAUNCH) => {
+                self.launching.retain(|l| l.until > Instant::now());
+                self.show_lights();
+                self.wait_for_launches();
             }
-            Event::Mouse { kind, x, y, at } => self.mouse(kind, x, y, at),
-            Event::Launched { key, outcome: Outcome::Started } => self.draw(|s, _| s.set_dimmed(key, false)),
-            Event::Launched { key, outcome: Outcome::Cancelled } => self.draw(|s, g| s.set_light(g, key, false)),
-            Event::Launched { key, outcome: Outcome::Failed(e) } => {
-                let pin = &self.config.pinned[key];
-                tracing::warn!("{} did not launch ({}): {e}", pin.name, pin.path);
-                self.draw(|s, g| s.set_light(g, key, false).and_then(|()| s.set_dimmed(key, true)));
-            }
-            Event::Icon { generation, key, result } if generation == self.generation => {
-                if let Err(e) = self.dress(key, result) {
-                    tracing::error!("icon {key} not shown: {e}");
+            Event::Timer(TIMER_ROW) => {
+                self.row_due = false;
+                if let Err(e) = self.show_row() {
+                    tracing::error!("the keys were not redrawn: {e}");
                 }
             }
-            Event::Icon { .. } => {}
+            Event::Mouse { kind, x, y, at, extra } => self.mouse(kind, x, y, at, extra),
+            Event::Launched { path, outcome } => self.launched(&path, outcome),
+            Event::Icon { path, px, result } if px == self.icons_px => {
+                if let Err(e) = &result {
+                    tracing::warn!("no icon for {path}: {e}");
+                }
+                self.icons.insert(path.clone(), result.ok());
+                self.dress(Some(&path));
+            }
+            Event::Icon { .. } => {} // of a size that is no longer shown
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
@@ -271,7 +323,13 @@ impl App {
 
     /// Shows the bar, unless something is full screen on its monitor. Called whenever that may have changed.
     fn reveal(&mut self) {
-        self.full_screen = self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, self.full_screen));
+        self.reveal_under(windows::front());
+    }
+
+    fn reveal_under(&mut self, front: Option<WindowId>) {
+        let front = HWND(front.map_or(0, |f| f.0) as _);
+        self.full_screen =
+            self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, front, self.full_screen));
         let change = if self.full_screen.is_some() || self.view.is_none() { window::hide } else { window::show };
         change(self.bar);
         if let Some(edge) = self.edge {
@@ -279,7 +337,133 @@ impl App {
         }
     }
 
-    fn mouse(&mut self, kind: Mouse, x: i32, y: i32, at: u32) {
+    /// Finds out what is open now.
+    fn look_around(&mut self, targets: &[Option<String>]) {
+        self.apps = Apps::new(&self.config.pinned, targets);
+        for w in windows::snapshot() {
+            self.apps.on(Change::Opened(w));
+        }
+        self.apps.on(Change::Front(windows::front().map(windows::main_of)));
+        if let Err(e) = self.show_row() {
+            tracing::error!("the open apps are not shown: {e}");
+        }
+    }
+
+    fn window(&mut self, n: Notice) {
+        let changed = match n {
+            Notice::Shown(id) => windows::describe(id).is_some_and(|w| self.opened(w)),
+            Notice::Named(id) if self.apps.key_of(id).is_none() => {
+                windows::describe(id).is_some_and(|w| self.opened(w))
+            }
+            Notice::Named(_) => return,
+            Notice::Gone(id) => self.apps.on(Change::Closed(id)),
+            Notice::Minimized(id, on) => self.apps.on(Change::Minimized(id, on)),
+            Notice::Front(id) => {
+                self.reveal_under(Some(id));
+                let front = windows::main_of(id);
+                // Looked at again, because some apps name themselves only after they show.
+                let changed = windows::describe(front).is_some_and(|w| self.opened(w));
+                self.apps.on(Change::Front(Some(front))) || changed
+            }
+        };
+        if changed && !self.row_due {
+            self.row_due = true;
+            window::after(self.bar, TIMER_ROW, ROW_MS);
+        }
+        self.show_lights();
+    }
+
+    fn opened(&mut self, w: Window) -> bool {
+        let (id, known) = (w.id, self.apps.key_of(w.id).is_some());
+        let changed = self.apps.on(Change::Opened(w));
+        let app = self.apps.key_of(id).and_then(|k| self.apps.keys().nth(k));
+        let waiting = app.and_then(|a| self.launching.iter().position(|l| !known && l.path == a.path));
+        if let Some(i) = waiting {
+            let l = self.launching.remove(i);
+            // Windows leaves an app behind if the mouse was clicked again since, as in a double click.
+            let front = windows::front().map(windows::main_of);
+            if front != Some(id) && front == l.front {
+                windows::raise(id);
+            }
+        }
+        changed
+    }
+
+    fn launch(&mut self, path: String) {
+        self.launching.retain(|l| l.path != path);
+        let until = Instant::now() + Duration::from_millis(LAUNCH_MS.into());
+        self.launching.push(Launching { path: path.clone(), until, front: windows::front().map(windows::main_of) });
+        self.show_lights();
+        self.wait_for_launches();
+        launch::start(path, Sender::new(self.bar));
+    }
+
+    fn wait_for_launches(&self) {
+        if let Some(next) = self.launching.iter().map(|l| l.until).min() {
+            let ms = next.saturating_duration_since(Instant::now()).as_millis() as u32;
+            window::after(self.bar, TIMER_LAUNCH, ms + 10);
+        }
+    }
+
+    fn launched(&mut self, path: &str, outcome: Outcome) {
+        match outcome {
+            Outcome::Started => {
+                self.failed.remove(path);
+            }
+            Outcome::Cancelled => self.launching.retain(|l| l.path != path),
+            Outcome::Failed(e) => {
+                tracing::warn!("{path} did not launch: {e}");
+                self.launching.retain(|l| l.path != path);
+                self.failed.insert(path.to_owned());
+            }
+        }
+        self.dim();
+        self.show_lights();
+    }
+
+    fn dim(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        for (key, pin) in v.pins.iter().enumerate() {
+            let off = self.failed.contains(&pin.path) || matches!(self.icons.get(&pin.path), Some(None));
+            if let Err(e) = v.scene.set_dimmed(key, off) {
+                tracing::error!("key {key} not drawn: {e}");
+            }
+        }
+    }
+
+    /// Lets every key say whether its app is running, minimized or in front.
+    fn show_lights(&mut self) {
+        // The row may be about to change. Then the lights belong to other keys, and are set with the new row.
+        let Some(v) = self.view.as_mut().filter(|_| !self.row_due) else { return };
+        let light = |(key, pin): (usize, &Pin)| match self.apps.light(key) {
+            Light::Off if self.launching.iter().any(|l| l.path == pin.path) => Light::Running,
+            other => other,
+        };
+        let lights: Vec<Light> = v.pins.iter().enumerate().map(light).collect();
+        let active = lights.iter().position(|l| *l == Light::Active);
+        let letters = |l: &Light| match l {
+            Light::Off => 'o',
+            Light::Running => 'r',
+            Light::Minimized => 'm',
+            Light::Active => 'A',
+        };
+        tracing::debug!(
+            "row {} {} {}",
+            lights.len(),
+            active.map_or("-".into(), |a| a.to_string()),
+            lights.iter().map(letters).collect::<String>()
+        );
+        let done = lights
+            .iter()
+            .enumerate()
+            .try_for_each(|(key, l)| v.scene.set_light(&self.gfx, key, *l))
+            .and_then(|()| v.scene.set_active(&self.gfx, active));
+        if let Err(e) = done {
+            tracing::error!("the lights are not right: {e}");
+        }
+    }
+
+    fn mouse(&mut self, kind: Mouse, x: i32, y: i32, at: u32, extra: bool) {
         let Some(v) = &self.view else { return };
         let key = v.layout.key_at(x, y);
         let clicked = self.pointer.on(
@@ -293,10 +477,16 @@ impl App {
             at,
         );
         self.show_looks();
-        if let Some(key) = clicked {
-            self.draw(|s, g| s.set_light(g, key, true));
-            window::after(self.bar, TIMER_LIGHT + key, LAUNCH_MS);
-            launch::start(key, self.config.pinned[key].path.clone(), Sender::new(self.bar));
+        // While the row is about to change, the model is ahead of what the person sees. Go by what they see.
+        let path = clicked.and_then(|key| self.view.as_ref()?.pins.get(key)).map(|p| p.path.clone());
+        let Some(path) = path else { return };
+        // What a click does depends on what is in front, so ask once more.
+        self.apps.on(Change::Front(windows::front().map(windows::main_of)));
+        let action = self.apps.keys().position(|p| p.path == path).map_or(Action::Launch, |key| self.apps.click(key));
+        match action {
+            Action::Raise(id) if !extra => windows::raise(id),
+            Action::Minimize(id) if !extra => windows::minimize(id),
+            _ => self.launch(path),
         }
     }
 
@@ -318,21 +508,23 @@ impl App {
         }
     }
 
-    fn dress(&mut self, key: usize, icon: std::result::Result<Vec<u8>, String>) -> Result<()> {
-        let Some(v) = &mut self.view else { return Ok(()) };
-        match icon {
-            Ok(bits) => v.scene.set_icon(&self.gfx, key, bits)?,
-            Err(e) => {
-                let pin = &self.config.pinned[key];
-                tracing::warn!("no icon for {} ({}): {e}", pin.name, pin.path);
-                v.scene.set_missing(&self.gfx, key, &pin.name)?;
+    /// Puts icons on the keys: those of one app, or all that are here.
+    fn dress(&mut self, only: Option<&str>) {
+        let Some(v) = &mut self.view else { return };
+        for (key, pin) in v.pins.iter().enumerate().filter(|(_, p)| only.is_none_or(|o| o == p.path)) {
+            let done = match self.icons.get(&pin.path) {
+                Some(Some(bits)) => v.scene.set_icon(&self.gfx, key, bits.clone()),
+                Some(None) => v.scene.set_missing(&self.gfx, key, &pin.name),
+                None => Ok(()),
+            };
+            if let Err(e) = done {
+                tracing::error!("icon {key} not shown: {e}");
             }
         }
-        let first = !std::mem::replace(&mut v.dressed[key], true);
-        if first && v.dressed.iter().all(|d| *d) {
+        if !self.icons_ready && v.pins.iter().all(|p| self.icons.contains_key(&p.path)) {
+            self.icons_ready = true;
             tracing::info!("icons_ms={}", status::age_ms());
         }
-        Ok(())
     }
 
     fn wanted_monitor(&self) -> Option<Monitor> {
@@ -351,6 +543,7 @@ impl App {
             // The device may be lost. Start over once; if that fails too, give up and let the caller clean up.
             tracing::error!("drawing failed, starting over: {e}");
             self.view = None;
+            self.canvas = None;
             self.gfx = Gfx::new()?;
             self.rebuild()
         })
@@ -358,7 +551,6 @@ impl App {
 
     /// Draws the bar for the monitors as they are now. Without any monitor it stays hidden until one appears.
     fn rebuild(&mut self) -> Result<()> {
-        self.view = None;
         self.guard = None;
         self.granted = None;
         for m in monitor::list() {
@@ -374,36 +566,75 @@ impl App {
         }
         let Some(monitor) = self.wanted_monitor() else {
             tracing::warn!("no monitor connected");
+            self.view = None;
             self.space = None;
             window::hide(self.bar);
             return Ok(());
         };
-        let scale = monitor.scale();
-        let metrics = tokens::metrics(self.config.size, monitor.height() as f32 / scale);
-        let layout = Layout::new(monitor.width(), scale, metrics, self.config.pinned.len());
-        let left_out = self.config.pinned.len() - layout.keys.len();
-        if left_out > 0 {
-            tracing::warn!("{left_out} pinned apps do not fit on this monitor");
-        }
-        let shape = raster::bar(&layout);
-        let style = self.style();
-        let scene = Scene::new(&self.gfx, self.bar, &layout, &shape, &style.palette, style.animate)?;
-        self.generation += 1;
-        let pins = self.config.pinned[..layout.keys.len()].to_vec();
-        icons::load(pins, layout.icon, self.icon_cache.clone(), self.generation, Sender::new(self.bar));
-        self.view = Some(View {
-            monitor,
-            dressed: vec![false; layout.keys.len()],
-            region: raster::region(&shape),
-            layout,
-            style,
-            scene,
-        });
-        self.show_clock();
-        self.show_battery();
+        self.compose(monitor)?;
         self.place();
         self.reveal();
         window::after(self.bar, TIMER_SPACE, SPACE_MS);
+        Ok(())
+    }
+
+    /// Redraws the row if other apps are on it than before.
+    fn show_row(&mut self) -> Result<()> {
+        let Some(v) = &self.view else { return Ok(()) };
+        // More apps than fit are left out, so compare only what is shown.
+        let same = self.apps.keys().take(v.pins.len()).eq(v.pins.iter().cloned())
+            && (v.full || self.apps.keys().count() == v.pins.len());
+        if !same {
+            let monitor = v.monitor.clone();
+            self.pointer = Pointer::default();
+            self.compose(monitor)?;
+            self.place();
+        }
+        self.show_lights();
+        Ok(())
+    }
+
+    /// Draws the bar for this monitor and the apps as they are now, in place of what was there.
+    fn compose(&mut self, monitor: Monitor) -> Result<()> {
+        let scale = monitor.scale();
+        let metrics = tokens::metrics(self.config.size, monitor.height() as f32 / scale);
+        let mut pins: Vec<Pin> = self.apps.keys().collect();
+        let layout = Layout::new(monitor.width(), scale, metrics, pins.len());
+        let left_out = pins.len() - layout.keys.len();
+        if left_out > 0 {
+            tracing::warn!("{left_out} apps do not fit on this monitor");
+        }
+        pins.truncate(layout.keys.len());
+        if self.icons_px != layout.icon {
+            self.icons.clear();
+            self.icons_asked.clear();
+            self.icons_px = layout.icon;
+        }
+        let missing: Vec<String> =
+            pins.iter().map(|p| p.path.clone()).filter(|p| self.icons_asked.insert(p.clone())).collect();
+
+        let shape = raster::bar(&layout);
+        let style = self.style();
+        if self.canvas.is_none() {
+            self.canvas = Some(Canvas::new(&self.gfx, self.bar)?);
+        }
+        let Some(canvas) = &self.canvas else { return Ok(()) };
+        let scene = Scene::new(&self.gfx, canvas, &layout, &shape, &style.palette)?;
+        let region = raster::region(&shape);
+        self.view = Some(View { monitor, layout, style, scene, region, pins, full: left_out > 0 });
+        self.row_due = false;
+        self.dress(None);
+        self.dim();
+        self.show_clock();
+        self.show_battery();
+        self.show_lights();
+        self.draw(|s, _| {
+            s.animate(style.animate);
+            Ok(())
+        });
+        if !missing.is_empty() {
+            icons::load(missing, self.icons_px, self.icon_cache.clone(), Sender::new(self.bar));
+        }
         Ok(())
     }
 }

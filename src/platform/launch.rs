@@ -23,18 +23,20 @@ fn outcome(r: Result<()>) -> Outcome {
 }
 
 /// Starts the app at `path` and reports with `Event::Launched`. Has its own thread, because the shell may take long.
-pub fn start(key: usize, path: String, to: Sender) {
+pub fn start(path: String, to: Sender) {
+    let again = path.clone();
     let work = move || {
         // SAFETY: paired with CoUninitialize. Shell extensions may need COM.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        to.send(Event::Launched { key, outcome: outcome(open(&path)) });
+        let outcome = outcome(open(&path));
+        to.send(Event::Launched { path, outcome });
         if com.is_ok() {
             // SAFETY: see above.
             unsafe { CoUninitialize() };
         }
     };
     if let Err(e) = std::thread::Builder::new().name("launch".into()).spawn(work) {
-        to.send(Event::Launched { key, outcome: Outcome::Failed(e.to_string()) });
+        to.send(Event::Launched { path: again, outcome: Outcome::Failed(e.to_string()) });
     }
 }
 

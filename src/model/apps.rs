@@ -178,6 +178,10 @@ impl Apps {
         }
     }
 
+    pub fn key_of(&self, id: WindowId) -> Option<usize> {
+        self.app_of(id)
+    }
+
     fn in_front(&self, a: &App) -> Option<WindowId> {
         self.front.filter(|f| a.windows.contains(f) && !self.minimized.contains(f))
     }

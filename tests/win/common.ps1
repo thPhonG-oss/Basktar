@@ -33,6 +33,14 @@ public static class W {
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string s);
   public static void Key(byte k) { keybd_event(k, 0, 1, UIntPtr.Zero); keybd_event(k, 0, 3, UIntPtr.Zero); }
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int how);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int p);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+  [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+  public static void Suspend(int p) { var h = OpenProcess(0x800, false, p); NtSuspendProcess(h); CloseHandle(h); }
+  public static void Resume(int p) { var h = OpenProcess(0x800, false, p); NtResumeProcess(h); CloseHandle(h); }
   static A a() { var x = new A(); x.cb = (uint)Marshal.SizeOf(typeof(A)); return x; }
   static P pt(int x, int y) { P p; p.x = x; p.y = y; return p; }
   public static R Rect(IntPtr h) { R r; GetWindowRect(h, out r); return r; }
