@@ -1,5 +1,6 @@
 //! What is on screen, as a tree of composition visuals. DWM draws and animates it; we only change properties.
 pub mod gfx;
+pub mod popup;
 mod text;
 
 use crate::{
@@ -257,7 +258,8 @@ fn span(ms: u64) -> Result<windows::Foundation::TimeSpan> {
 }
 
 /// Starts from whatever the opacity is now, so it can be turned around halfway.
-fn fade(g: &Gfx, v: &SpriteVisual, to: f32, ms: u64, animate: bool) -> Result<()> {
+fn fade(g: &Gfx, v: &impl Interface, to: f32, ms: u64, animate: bool) -> Result<()> {
+    let v: Visual = v.cast()?;
     if !animate {
         v.StopAnimation(h!("Opacity"))?;
         return v.SetOpacity(to);

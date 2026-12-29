@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use windows::{
-    Win32::{Foundation::*, Graphics::Gdi::*, System::Com::*, UI::Shell::*},
+    Win32::{Foundation::*, Graphics::Gdi::*, Storage::EnhancedStorage::*, System::Com::*, UI::Shell::*},
     core::*,
 };
 
@@ -34,6 +34,11 @@ pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, to: Sender) {
                 Err(e) => send(path, Err(e.message())),
             }
         }
+        for path in &paths {
+            if let Some(name) = name_of(path) {
+                to.send(Event::Name { path: path.clone(), name });
+            }
+        }
         if com.is_ok() {
             // SAFETY: see above.
             unsafe { CoUninitialize() };
@@ -41,6 +46,21 @@ pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, to: Sender) {
     };
     if let Err(e) = std::thread::Builder::new().name("icons".into()).spawn(work) {
         tracing::error!("icons not loaded: {e}");
+    }
+}
+
+/// What the app calls itself: the name in Start, or the description in its program file.
+fn name_of(path: &str) -> Option<String> {
+    // SAFETY: COM is ready on this thread. The string is ours, and is freed once.
+    unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+        let raw = match path.to_lowercase().starts_with("shell:") {
+            true => item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?,
+            false => item.GetString(&PKEY_FileDescription).ok()?,
+        };
+        let text = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0.cast()));
+        text.filter(|t| !t.trim().is_empty())
     }
 }
 

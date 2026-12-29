@@ -198,11 +198,68 @@ pub fn raise(id: WindowId) {
     }
 }
 
+/// Gives the focus back to a window, without restoring it.
+pub fn focus(id: WindowId) {
+    // SAFETY: as in `raise`.
+    unsafe {
+        let h = HWND(id.0 as _);
+        if !IsIconic(h).as_bool() && !SetForegroundWindow(h).as_bool() {
+            tracing::info!("the focus did not go back");
+        }
+    }
+}
+
 pub fn minimize(id: WindowId) {
     // SAFETY: as in `raise`.
     if !unsafe { ShowWindowAsync(HWND(id.0 as _), SW_MINIMIZE) }.as_bool() {
         // For example a window that runs as administrator.
         tracing::info!("Windows did not minimize a window");
+    }
+}
+
+/// The title, as Windows has it. Does not ask the other app. Never log it: it can hold private text.
+pub fn title(id: WindowId) -> String {
+    let mut text = [0u16; 256];
+    // SAFETY: the buffer carries its length.
+    let n = unsafe { InternalGetWindowText(HWND(id.0 as _), &mut text) } as usize;
+    String::from_utf16_lossy(&text[..n])
+}
+
+/// Asks a window to close, like its own close button. The app may ask back, so let it come forward for that.
+pub fn close(id: WindowId) {
+    // SAFETY: posting does not wait; a stale handle only makes it fail.
+    unsafe {
+        if let Err(e) = AllowSetForegroundWindow(process_of(HWND(id.0 as _))) {
+            tracing::debug!("front not passed on: {e}");
+        }
+        if let Err(e) = PostMessageW(Some(HWND(id.0 as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) {
+            tracing::info!("a window could not be asked to close: {e}");
+        }
+    }
+}
+
+pub fn is_hung(id: WindowId) -> bool {
+    // SAFETY: Windows answers from what it knows; a stale handle is not hung.
+    unsafe { IsHungAppWindow(HWND(id.0 as _)) }.as_bool()
+}
+
+/// Ends the program of a window, if that still hangs. Unsaved work is lost, so nothing but a hang justifies it.
+pub fn force_close(id: WindowId) {
+    if !is_hung(id) {
+        tracing::info!("the app answers again and is left alone");
+        return;
+    }
+    // SAFETY: the handle is closed once.
+    let ended = unsafe {
+        OpenProcess(PROCESS_TERMINATE, false, process_of(HWND(id.0 as _))).and_then(|p| {
+            let ended = TerminateProcess(p, 1);
+            CloseHandle(p)?;
+            ended
+        })
+    };
+    match ended {
+        Ok(()) => tracing::info!("an app that hung was ended"),
+        Err(e) => tracing::warn!("an app that hangs could not be ended: {e}"),
     }
 }
 

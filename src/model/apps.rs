@@ -43,6 +43,8 @@ pub enum Action {
     /// Bring forward, and restore if minimized.
     Raise(WindowId),
     Minimize(WindowId),
+    /// Several windows are open: let the person choose.
+    List,
 }
 
 /// Tells keys apart. Two apps can share a program file, such as a browser and a web app installed from it.
@@ -199,6 +201,16 @@ impl Apps {
         self.list.len() < before
     }
 
+    pub fn is_pinned(&self, id: KeyId) -> bool {
+        self.list.iter().any(|a| a.key.id == id && a.pinned)
+    }
+
+    pub fn rename(&mut self, id: KeyId, name: String) {
+        if let Some(a) = self.list.iter_mut().find(|a| a.key.id == id) {
+            a.key.pin.name = name;
+        }
+    }
+
     /// Pins or unpins an app. Returns the pinned apps in their new order.
     pub fn pin(&mut self, id: KeyId, on: bool) -> Vec<Pin> {
         if let Some(i) = self.position(id) {
@@ -242,9 +254,8 @@ impl Apps {
         match (self.in_front(a), a.windows.as_slice()) {
             (_, []) => Action::Launch,
             (Some(only), [_]) => Action::Minimize(only),
-            // The one unused for longest comes next, so repeated clicks visit them all.
-            (Some(_), [.., last]) => Action::Raise(*last),
-            (None, [first, ..]) => Action::Raise(*first),
+            (None, [only]) => Action::Raise(*only),
+            (_, [_, _, ..]) => Action::List,
         }
     }
 
@@ -440,24 +451,15 @@ mod tests {
     }
 
     #[test]
-    fn with_several_windows_a_click_takes_the_last_used_then_the_next() {
+    fn with_several_windows_a_click_lets_the_person_choose() {
         let mut a = bar();
-        for id in 1..=3 {
-            open(&mut a, id, &[EXPLORER]);
-        }
+        open(&mut a, 1, &[EXPLORER]);
+        open(&mut a, 2, &[EXPLORER]);
+        assert_eq!(a.click(0), Action::List);
         front(&mut a, 2);
-        front(&mut a, 99);
-        assert_eq!(a.click(0), Action::Raise(WindowId(2)));
-        // Clicking again and again visits every window.
-        let mut seen = vec![];
-        front(&mut a, 2);
-        for _ in 0..3 {
-            let Action::Raise(WindowId(id)) = a.click(0) else { panic!("{:?}", a.click(0)) };
-            seen.push(id);
-            front(&mut a, id);
-        }
-        seen.sort();
-        assert_eq!(seen, [1, 2, 3]);
+        assert_eq!(a.click(0), Action::List);
+        a.on(Change::Closed(WindowId(1)));
+        assert_eq!(a.click(0), Action::Minimize(WindowId(2)));
     }
 
     #[test]

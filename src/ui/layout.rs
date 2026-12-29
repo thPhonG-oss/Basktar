@@ -161,7 +161,7 @@ impl PopupLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::SizeChoice, ui::tokens::*};
+    use crate::config::SizeChoice;
 
     fn at_100(keys: usize) -> Layout {
         Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), keys)

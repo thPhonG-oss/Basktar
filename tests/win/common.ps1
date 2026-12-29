@@ -51,6 +51,8 @@ public static class W {
   public static void Go(int x, int y) { SetCursorPos(x, y); mouse_event(1, 1, 0, 0, UIntPtr.Zero); mouse_event(1, -1, 0, 0, UIntPtr.Zero); }
   public static void Down() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void RightDown() { mouse_event(8, 0, 0, 0, UIntPtr.Zero); }
+  public static void RightUp() { mouse_event(16, 0, 0, 0, UIntPtr.Zero); }
   public static int TaskbarState() { var x = a(); return (int)SHAppBarMessage(4, ref x); }
   public static void SetTaskbarState(int s) { var x = a(); x.h = FindWindowW("Shell_TrayWnd", null); x.l = (IntPtr)s; SHAppBarMessage(10, ref x); }
 }

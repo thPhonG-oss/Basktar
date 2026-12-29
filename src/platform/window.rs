@@ -54,6 +54,19 @@ pub enum Mouse {
     Down,
     Up,
     Cancel,
+    /// The right button.
+    MenuDown,
+    MenuUp,
+}
+
+/// Asks for a WM_MOUSELEAVE.
+pub fn track_leave(h: HWND) {
+    let size = size_of::<TRACKMOUSEEVENT>() as u32;
+    let mut track = TRACKMOUSEEVENT { cbSize: size, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+    // SAFETY: our own window. Asking again while already tracking changes nothing.
+    if let Err(e) = unsafe { TrackMouseEvent(&mut track) } {
+        tracing::warn!("mouse tracking: {e}");
+    }
 }
 
 fn send_mouse(h: HWND, kind: Mouse, l: LPARAM, extra: bool) {
@@ -89,16 +102,7 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_CLOSE => Sender::new(h).send(Event::Quit),
         WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),
         WM_MOUSEMOVE => {
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: h,
-                dwHoverTime: 0,
-            };
-            // SAFETY: our own window. Asking again while already tracking changes nothing.
-            if let Err(e) = unsafe { TrackMouseEvent(&mut track) } {
-                tracing::warn!("mouse tracking: {e}");
-            }
+            track_leave(h);
             send_mouse(h, Mouse::Move, l, false);
         }
         WM_MOUSELEAVE => send_mouse(h, Mouse::Leave, LPARAM(0), false),
@@ -115,6 +119,8 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 tracing::warn!("mouse capture: {e}");
             }
         }
+        WM_RBUTTONDOWN => send_mouse(h, Mouse::MenuDown, l, false),
+        WM_RBUTTONUP => send_mouse(h, Mouse::MenuUp, l, false),
         WM_CAPTURECHANGED => send_mouse(h, Mouse::Cancel, LPARAM(0), false),
         WM_TIMECHANGE => Sender::new(h).send(Event::TimeChanged),
         WM_SETTINGCHANGE => Sender::new(h).send(Event::SettingChanged),
@@ -221,9 +227,14 @@ pub fn after(window: HWND, id: usize, ms: u32) {
 }
 
 /// Puts the window centred on the monitor with its lower edge at `bottom`, above other topmost windows.
-/// `region` is the part that is visible and takes the mouse.
 pub fn place(window: HWND, w: i32, h: i32, region: &[RectI], screen: &RECT, bottom: i32) -> Result<()> {
     let x = screen.left + (screen.right - screen.left - w) / 2;
+    put(window, RectI { x, y: bottom - h, w, h }, region)
+}
+
+/// Puts the window somewhere on the screen, above other topmost windows.
+/// `region` is the part that is visible and takes the mouse.
+pub fn put(window: HWND, at: RectI, region: &[RectI]) -> Result<()> {
     // SAFETY: our own window. The region belongs to Windows once it is set.
     unsafe {
         let all = CreateRectRgn(0, 0, 0, 0);
@@ -236,8 +247,18 @@ pub fn place(window: HWND, w: i32, h: i32, region: &[RectI], screen: &RECT, bott
             let _ = DeleteObject(all.into());
             return Err(Error::from_thread());
         }
-        SetWindowPos(window, Some(HWND_TOPMOST), x, bottom - h, w, h, SWP_NOACTIVATE)
+        SetWindowPos(window, Some(HWND_TOPMOST), at.x, at.y, at.w, at.h, SWP_NOACTIVATE)
     }
+}
+
+/// Where the window is on the screen.
+pub fn origin(window: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    // SAFETY: our own window.
+    if let Err(e) = unsafe { GetWindowRect(window, &mut r) } {
+        tracing::warn!("where is the bar: {e}");
+    }
+    (r.left, r.top)
 }
 
 pub fn show(window: HWND) {

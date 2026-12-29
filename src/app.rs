@@ -1,25 +1,27 @@
 //! Owns everything and routes events. Runs only on the UI thread.
 use crate::{
-    config::Config,
+    config::{self, Config},
     home::Home,
     model::{
         apps::{Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
-        pointer::{Input, Pointer},
+        menu::{Command, Menu},
+        pointer::{Input, Look, Pointer},
     },
     platform::{
         appbar::{self, AppBar},
         icons,
         launch::{self, Outcome},
         monitor::{self, Monitor},
+        popup,
         status::{self, BatteryNotice},
         taskbar::Guard,
         window::{self, Mouse, Sender},
         windows::{self, Notice, Tracker},
     },
     ui::{
-        layout::{Layout, RectI},
+        layout::{Layout, PopupLayout, RectI},
         raster,
-        scene::{Canvas, Scene, gfx::Gfx},
+        scene::{Canvas, Scene, gfx::Gfx, popup::PopupScene},
         tokens::{self, Palette},
     },
 };
@@ -71,6 +73,13 @@ pub enum Event {
         path: String,
         outcome: Outcome,
     },
+    /// What the person did in the open menu.
+    Popup(popup::Input),
+    /// What an app calls itself.
+    Name {
+        path: String,
+        name: String,
+    },
     /// Premultiplied BGRA, or why there is none.
     Icon {
         path: String,
@@ -109,6 +118,19 @@ struct View {
     keys: Vec<Key>,
     /// More apps are open than fit.
     full: bool,
+}
+
+/// An open menu or list of windows.
+struct Popup {
+    of: Key,
+    /// The windows of the app, rather than its menu.
+    list: bool,
+    menu: Menu,
+    layout: PopupLayout,
+    scene: PopupScene,
+    canvas: Canvas,
+    /// What had the focus before.
+    back: Option<WindowId>,
 }
 
 /// An app that was clicked and has not shown a window yet.
@@ -155,6 +177,14 @@ pub struct App {
     /// The window that covers the whole monitor. The bar stays out of its way.
     full_screen: Option<HWND>,
     pointer: Pointer,
+    popup: Option<Popup>,
+    /// Its window. Made when first needed.
+    popup_window: Option<HWND>,
+    /// The menu that this press of a mouse button closed. Its release must not open it again.
+    just_closed: Option<(KeyId, bool)>,
+    /// What apps call themselves, by path.
+    names: HashMap<String, String>,
+    config_dir: PathBuf,
     icon_cache: PathBuf,
 }
 
@@ -186,6 +216,11 @@ impl App {
                 .ok(),
             full_screen: None,
             pointer: Pointer::default(),
+            popup: None,
+            popup_window: None,
+            just_closed: None,
+            names: HashMap::new(),
+            config_dir: home.config.clone(),
             icon_cache: home.data.join("icons"),
         };
         // Listen first, look second, so that nothing falls in between.
@@ -203,7 +238,12 @@ impl App {
     pub fn handle(&mut self, e: Event) -> ControlFlow<Result<()>> {
         match e {
             Event::Quit => return ControlFlow::Break(Ok(())),
+            Event::Popup(input) => self.popup_input(input),
+            Event::Name { path, name } => {
+                self.names.insert(path, name);
+            }
             Event::DisplayChanged => {
+                self.close_popup(false);
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
                     window::hide(self.bar);
                 }
@@ -337,6 +377,9 @@ impl App {
         let front = HWND(front.map_or(0, |f| f.0) as _);
         self.full_screen =
             self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, front, self.full_screen));
+        if self.full_screen.is_some() {
+            self.close_popup(false);
+        }
         let change = if self.full_screen.is_some() || self.view.is_none() { window::hide } else { window::show };
         change(self.bar);
         if let Some(edge) = self.edge {
@@ -350,7 +393,7 @@ impl App {
         for w in windows::snapshot() {
             self.apps.on(Change::Opened(w));
         }
-        self.apps.on(Change::Front(windows::front().map(windows::main_of)));
+        self.apps.on(Change::Front(self.front()));
         if let Err(e) = self.show_row() {
             tracing::error!("the open apps are not shown: {e}");
         }
@@ -365,7 +408,10 @@ impl App {
             // The frame of a store app can show up before the app inside it is known.
             Notice::Named(id) if self.is_bare_frame(id) => windows::describe(id).is_some_and(|w| self.opened(w)),
             Notice::Named(_) => return,
-            Notice::Gone(id) => self.apps.on(Change::Closed(id)),
+            Notice::Gone(id) => {
+                self.listed_window_gone(id);
+                self.apps.on(Change::Closed(id))
+            }
             Notice::Minimized(id, on) => self.apps.on(Change::Minimized(id, on)),
             Notice::Front(id) => {
                 self.reveal_under(Some(id));
@@ -409,7 +455,7 @@ impl App {
         if let Some(i) = waiting {
             let l = self.launching.remove(i);
             // Windows leaves an app behind if the mouse was clicked again since, as in a double click.
-            let front = windows::front().map(windows::main_of);
+            let front = self.front();
             if front != Some(id) && front == l.front {
                 windows::raise(id);
             }
@@ -420,7 +466,7 @@ impl App {
     fn launch(&mut self, key: &Key) {
         self.launching.retain(|l| l.key != key.id);
         let until = Instant::now() + Duration::from_millis(LAUNCH_MS.into());
-        self.launching.push(Launching { key: key.id, until, front: windows::front().map(windows::main_of) });
+        self.launching.push(Launching { key: key.id, until, front: self.front() });
         self.show_lights();
         self.wait_for_launches();
         launch::start(key.pin.path.clone(), Sender::new(self.bar));
@@ -499,16 +545,210 @@ impl App {
         }
     }
 
+    /// The window the person works in. While a menu of ours has the focus, that is the one from before.
+    fn front(&self) -> Option<WindowId> {
+        let front = windows::front();
+        match &self.popup {
+            Some(p) if front.map(|f| f.0) == self.popup_window.map(|w| w.0 as isize) => p.back,
+            _ => front.map(windows::main_of),
+        }
+    }
+
+    fn name_of(&self, key: &Key) -> String {
+        // A person may have given a pinned app a name of their own.
+        let own = self.names.get(&key.pin.path).filter(|_| !self.apps.is_pinned(key.id));
+        own.unwrap_or(&key.pin.name).clone()
+    }
+
+    /// Opens the menu of a key, or the list of its windows.
+    fn open_popup(&mut self, of: Key, list: bool) {
+        self.close_popup(false);
+        let windows = self.apps.windows_of(of.id);
+        let menu = if list {
+            let rows = windows.into_iter().map(|(id, state)| (id, windows::title(id), state)).collect();
+            Menu::list(&self.name_of(&of), rows)
+        } else {
+            let hung = windows.iter().any(|(w, _)| windows::is_hung(*w));
+            Menu::app(self.apps.is_pinned(of.id), windows.len(), hung)
+        };
+        tracing::debug!("{} of {}", if list { "windows" } else { "menu" }, of.pin.path);
+        let back = self.front();
+        if let Err(e) = self.try_open(of, list, menu, back) {
+            tracing::error!("the menu did not open: {e}");
+            self.popup = None;
+        }
+        self.show_looks();
+    }
+
+    fn try_open(&mut self, of: Key, list: bool, menu: Menu, back: Option<WindowId>) -> Result<()> {
+        let Some((v, at)) = self.view.as_ref().and_then(|v| Some((v, v.keys.iter().position(|k| k.id == of.id)?)))
+        else {
+            return Ok(());
+        };
+        let window = match self.popup_window {
+            Some(w) => w,
+            None => popup::create(window::instance()?, self.bar)?,
+        };
+        self.popup_window = Some(window);
+        let layout = PopupLayout::new(&v.layout, at, &menu, if list { tokens::LIST_W } else { tokens::MENU_W });
+        let canvas = Canvas::new(&self.gfx, window)?;
+        let (palette, animate) = (&v.style.palette, v.style.animate);
+        let scene = PopupScene::new(&self.gfx, &canvas, &layout, &menu, palette, animate, true)?;
+        let (place, region) = self.popup_place(&layout);
+        self.popup = Some(Popup { of, list, menu, layout, scene, canvas, back });
+        popup::open(window, place, &region)
+    }
+
+    /// Where the menu goes on the screen, and its shape.
+    fn popup_place(&self, l: &PopupLayout) -> (RectI, Vec<RectI>) {
+        let (x, y) = window::origin(self.bar);
+        (RectI { x: x + l.x, y: y + l.y, w: l.w, h: l.h }, raster::region(&raster::popup(l)))
+    }
+
+    /// `give_back` returns the focus to where it was. Not when another window has just taken it.
+    fn close_popup(&mut self, give_back: bool) {
+        let Some(p) = self.popup.take() else { return };
+        // Before hiding: Windows lets us pass on the focus only while we have it.
+        if give_back && let Some(back) = p.back {
+            windows::focus(back);
+        }
+        if let Some(w) = self.popup_window {
+            window::hide(w);
+        }
+        self.show_looks();
+    }
+
+    /// Draws an open menu again after its rows changed.
+    fn redraw_popup(&mut self) {
+        let (Some(p), Some(v), Some(window)) = (&mut self.popup, &self.view, self.popup_window) else { return };
+        let Some(at) = v.keys.iter().position(|k| k.id == p.of.id) else { return };
+        let width = if p.list { tokens::LIST_W } else { tokens::MENU_W };
+        p.layout = PopupLayout::new(&v.layout, at, &p.menu, width);
+        match PopupScene::new(&self.gfx, &p.canvas, &p.layout, &p.menu, &v.style.palette, false, false) {
+            Ok(scene) => p.scene = scene,
+            Err(e) => tracing::error!("the menu was not redrawn: {e}"),
+        }
+        let layout = p.layout.clone();
+        let (place, region) = self.popup_place(&layout);
+        if let Err(e) = window::put(window, place, &region) {
+            tracing::error!("the menu could not be moved: {e}");
+        }
+    }
+
+    fn popup_input(&mut self, input: popup::Input) {
+        let Some(p) = &mut self.popup else { return };
+        let mut chosen = None;
+        match input {
+            popup::Input::Move(x, y) => {
+                if !p.menu.point(p.layout.row_at(x, y)) {
+                    return;
+                }
+            }
+            popup::Input::Leave => {
+                p.menu.point(None);
+            }
+            popup::Input::Up(x, y) => {
+                p.menu.point(p.layout.row_at(x, y));
+                if let Some(row) = p.menu.over {
+                    let close = p.list && p.layout.close_at(x, y, row);
+                    chosen = p.menu.key(if close {
+                        crate::model::menu::Key::Delete
+                    } else {
+                        crate::model::menu::Key::Enter
+                    });
+                }
+            }
+            popup::Input::Key(k) => {
+                let first = p.menu.first;
+                chosen = p.menu.key(k);
+                if p.menu.first != first {
+                    self.redraw_popup();
+                }
+            }
+            popup::Input::Scroll(rows) => {
+                p.menu.scroll(rows);
+                p.menu.point(None);
+                self.redraw_popup();
+            }
+            popup::Input::Close => return self.close_popup(true),
+            popup::Input::Lost => return self.close_popup(false),
+        }
+        if let Some(p) = &mut self.popup
+            && let Err(e) = p.scene.mark(&p.menu)
+        {
+            tracing::error!("the menu is not right: {e}");
+        }
+        if let Some(c) = chosen {
+            self.choose(c);
+        }
+    }
+
+    fn choose(&mut self, c: Command) {
+        let Some(of) = self.popup.as_ref().map(|p| p.of.clone()) else { return };
+        let windows: Vec<WindowId> = self.apps.windows_of(of.id).into_iter().map(|(w, _)| w).collect();
+        match c {
+            Command::CloseOne(w) => return windows::close(w), // the list stays, and the row goes with the window
+            Command::Show(w) => {
+                self.close_popup(false);
+                return windows::raise(w);
+            }
+            _ => self.close_popup(true),
+        }
+        match c {
+            Command::NewWindow => self.launch(&of),
+            Command::CloseAll => windows.into_iter().for_each(windows::close),
+            Command::ForceClose => {
+                if let Some(w) = windows.into_iter().find(|w| windows::is_hung(*w)) {
+                    windows::force_close(w);
+                }
+            }
+            Command::Pin | Command::Unpin => self.pin(&of, c == Command::Pin),
+            Command::CloseOne(_) | Command::Show(_) => {}
+        }
+    }
+
+    fn pin(&mut self, key: &Key, on: bool) {
+        self.apps.rename(key.id, self.name_of(key));
+        self.config.pinned = self.apps.pin(key.id, on);
+        self.apps.sweep();
+        if let Err(e) = config::save_pins(&self.config_dir, &self.config.pinned) {
+            tracing::error!("the pinned apps were not saved, so this lasts only until Frame quits: {e}");
+        }
+        self.redo_row();
+    }
+
+    fn listed_window_gone(&mut self, id: WindowId) {
+        let Some(p) = &mut self.popup else { return };
+        if p.list && p.menu.gone(id) {
+            if p.menu.rows.is_empty() { self.close_popup(true) } else { self.redraw_popup() }
+        }
+    }
+
     fn mouse(&mut self, kind: Mouse, x: i32, y: i32, at: u32, extra: bool) {
+        // A press on the bar closes an open menu, like a press anywhere else. The bar never takes the focus, so the
+        // menu does not notice by itself.
+        if matches!(kind, Mouse::Down | Mouse::MenuDown) {
+            self.just_closed = self.popup.as_ref().map(|p| (p.of.id, p.list));
+            self.close_popup(true);
+        }
         let Some(v) = &self.view else { return };
         let key = v.layout.key_at(x, y);
+        if kind == Mouse::MenuUp {
+            let closed = self.just_closed.take();
+            if let Some(key) = key.and_then(|k| v.keys.get(k)).cloned()
+                && closed != Some((key.id, false))
+            {
+                self.open_popup(key, false);
+            }
+            return;
+        }
         let clicked = self.pointer.on(
             match kind {
                 Mouse::Move => Input::Move(key),
                 Mouse::Leave => Input::Leave,
                 Mouse::Down => Input::Down(key),
                 Mouse::Up => Input::Up(key),
-                Mouse::Cancel => Input::Cancel,
+                Mouse::Cancel | Mouse::MenuDown | Mouse::MenuUp => Input::Cancel,
             },
             at,
         );
@@ -520,19 +760,30 @@ impl App {
         for w in dead {
             self.window(Notice::Gone(w));
         }
-        self.apps.on(Change::Front(windows::front().map(windows::main_of)));
+        self.apps.on(Change::Front(self.front()));
         let action = self.apps.position(key.id).map_or(Action::Launch, |i| self.apps.click(i));
         match action {
             Action::Raise(id) if !extra => windows::raise(id),
             Action::Minimize(id) if !extra => windows::minimize(id),
+            Action::List if !extra => {
+                if self.just_closed.take() != Some((key.id, true)) {
+                    self.open_popup(key, true);
+                }
+            }
             _ => self.launch(&key),
         }
     }
 
     fn show_looks(&mut self) {
         let Some(v) = &mut self.view else { return };
+        // The key whose menu is open stays lit.
+        let open = self.popup.as_ref().and_then(|p| v.keys.iter().position(|k| k.id == p.of.id));
+        let look = |key| match self.pointer.look(key) {
+            Look::Normal if open == Some(key) => Look::Hover,
+            other => other,
+        };
         for key in 0..v.layout.keys.len() {
-            if let Err(e) = v.scene.set_look(&self.gfx, key, self.pointer.look(key)) {
+            if let Err(e) = v.scene.set_look(&self.gfx, key, look(key)) {
                 tracing::error!("key {key} not drawn: {e}");
             }
         }
@@ -585,6 +836,7 @@ impl App {
     /// The drawing device may be lost. Makes a new one and draws once more; if that fails too, the caller gives up.
     fn start_over(&mut self, e: ::windows::core::Error) -> Result<()> {
         tracing::error!("drawing failed, starting over: {e}");
+        self.close_popup(true);
         self.view = None;
         self.canvas = None;
         self.gfx = Gfx::new()?;
@@ -628,6 +880,7 @@ impl App {
             && (v.full || self.apps.keys().count() == v.keys.len());
         if !same {
             let monitor = v.monitor.clone();
+            self.close_popup(true);
             self.pointer = Pointer::default();
             self.compose(monitor)?;
             self.place();
