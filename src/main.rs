@@ -37,6 +37,17 @@ fn run(home: &home::Home) -> windows::core::Result<()> {
         tracing::info!("already running");
         return Ok(());
     };
+    let end = show(home);
+    if end.is_err() {
+        // Whatever went wrong, and in whichever run: do not leave without giving the Windows taskbar back.
+        taskbar::restore_from_note(&home.taskbar_note());
+    }
+    tracing::info!("stopped");
+    end
+}
+
+/// Shows the bar until it is asked to quit.
+fn show(home: &home::Home) -> windows::core::Result<()> {
     let config = settings(home);
     let hide = config.hide_windows_taskbar == Some(true);
 
@@ -67,7 +78,6 @@ fn run(home: &home::Home) -> windows::core::Result<()> {
     if let Some(h) = hidden {
         h.finish();
     }
-    tracing::info!("stopped");
     end
 }
 
@@ -78,8 +88,9 @@ fn settings(home: &home::Home) -> config::Config {
         tracing::warn!("settings not used, defaults apply until the file is fixed: {p}");
     }
     if config.hide_windows_taskbar.is_none() && may_save {
-        config.hide_windows_taskbar = Some(window::ask("Frame", QUESTION));
-        if let Err(e) = config::save(&home.config, &config) {
+        let hide = window::ask("Frame", QUESTION);
+        config.hide_windows_taskbar = Some(hide);
+        if let Err(e) = config::save_answer(&home.config, &config, hide) {
             tracing::error!("the answer was not saved, so the question will come again: {e}");
         }
     }

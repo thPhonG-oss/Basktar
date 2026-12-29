@@ -1,5 +1,14 @@
 //! Space reserved at the bottom of the screen, so that maximized windows stop at the bar.
-use windows::Win32::{Foundation::*, UI::Shell::*, UI::WindowsAndMessaging::*};
+use crate::{app::Event, platform::window::Sender};
+use std::sync::OnceLock;
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        UI::{Accessibility::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
 
 /// Windows sends this to the bar's window when something about reserved space changes.
 pub const WM_APPBAR: u32 = WM_APP + 2;
@@ -52,11 +61,65 @@ impl Drop for AppBar {
     }
 }
 
-/// Whether the window in front hides all of `screen`.
-pub fn front_covers(screen: &RECT) -> bool {
-    let mut r = RECT::default();
-    // SAFETY: a stale handle only makes the call fail.
-    unsafe { GetWindowRect(GetForegroundWindow(), &mut r) }.is_ok() && covers(&r, screen)
+/// The window that covers all of `screen`, such as a film or a game. `before` is the last answer.
+///
+/// Usually that is the window in front. A film also stays full screen while the person works on another monitor.
+pub fn full_screen_on(screen: &RECT, before: Option<HWND>) -> Option<HWND> {
+    // SAFETY: plain queries; a stale handle only makes them fail.
+    unsafe {
+        let front = GetForegroundWindow();
+        if hides(front, screen) {
+            return Some(front);
+        }
+        let here = MonitorFromRect(screen, MONITOR_DEFAULTTONEAREST);
+        let elsewhere = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) != here;
+        before.filter(|b| elsewhere && hides(*b, screen))
+    }
+}
+
+fn hides(h: HWND, screen: &RECT) -> bool {
+    let (mut r, mut name) = (RECT::default(), [0u16; 32]);
+    // SAFETY: as above; the buffer carries its length.
+    let (shown, n) = unsafe {
+        let shown = IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && GetWindowRect(h, &mut r).is_ok();
+        (shown, GetClassNameW(h, &mut name) as usize)
+    };
+    // The desktop covers the screen too, but nobody means that by full screen.
+    let desktop = matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Progman" | "WorkerW");
+    shown && !desktop && covers(&r, screen)
+}
+
+/// The hook below has no other way to know whom to tell. Set once; there is one bar in a process.
+static LISTENER: OnceLock<Sender> = OnceLock::new();
+
+extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if let Some(to) = LISTENER.get() {
+        to.send(Event::FrontChanged);
+    }
+}
+
+/// While held, sends `Event::FrontChanged` whenever another window comes to the front.
+///
+/// The shell announces full screen windows, but not the end of one that was there before we registered.
+pub struct FrontWatch(HWINEVENTHOOK);
+
+impl FrontWatch {
+    pub fn new(to: Sender) -> Result<Self> {
+        LISTENER.get_or_init(|| to);
+        let (event, how) = (EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        // SAFETY: out-of-context hooks call back on this thread, through its message loop, until unhooked in drop.
+        let hook = unsafe { SetWinEventHook(event, event, None, Some(front_changed), 0, 0, how) };
+        if hook.is_invalid() { Err(Error::from_thread()) } else { Ok(Self(hook)) }
+    }
+}
+
+impl Drop for FrontWatch {
+    fn drop(&mut self) {
+        // SAFETY: our own hook, removed once, on the thread that set it.
+        if !unsafe { UnhookWinEvent(self.0) }.as_bool() {
+            tracing::warn!("the hook on the front window could not be removed");
+        }
+    }
 }
 
 fn covers(window: &RECT, screen: &RECT) -> bool {

@@ -27,6 +27,16 @@ fn setting(message: u32, state: u32) -> u32 {
     }
 }
 
+fn taskbar_exists() -> bool {
+    // SAFETY: no preconditions.
+    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.is_ok()
+}
+
+/// Whether the setting really is what it was. Windows reports success even when nobody was there to take it.
+fn is_back(taskbar_exists: bool, now: u32, wanted: u32) -> bool {
+    taskbar_exists && now & ABS_AUTOHIDE == wanted & ABS_AUTOHIDE
+}
+
 /// The setting to go back to. A note left behind means the last run never restored it, so it beats what is set now.
 fn original(note: Option<&str>, current: u32) -> u32 {
     note.and_then(|n| n.trim().parse().ok()).unwrap_or(current)
@@ -43,6 +53,10 @@ impl AutoHide {
     pub fn start(note: PathBuf) -> io::Result<Self> {
         let at = note.clone();
         let work = std::thread::Builder::new().name("taskbar".into()).spawn(move || {
+            if !taskbar_exists() {
+                tracing::error!("there is no Windows taskbar to hide");
+                return;
+            }
             let was = original(fs::read_to_string(&at).ok().as_deref(), setting(ABM_GETSTATE, 0));
             // Write first, change second: a crash in between must not lose the setting.
             if let Err(e) = fs::write(&at, was.to_string()) {
@@ -67,7 +81,13 @@ impl AutoHide {
 /// Puts the setting back, if a note says that we changed it.
 pub fn restore_from_note(note: &Path) {
     let Ok(text) = fs::read_to_string(note) else { return };
-    setting(ABM_SETSTATE, original(Some(&text), 0));
+    let was = original(Some(&text), 0);
+    setting(ABM_SETSTATE, was);
+    if !is_back(taskbar_exists(), setting(ABM_GETSTATE, 0), was) {
+        // Keep the note: the next run tries again.
+        tracing::error!("the Windows taskbar did not take its setting back");
+        return;
+    }
     match fs::remove_file(note) {
         Ok(()) => tracing::info!("the Windows taskbar has its setting back"),
         Err(e) => tracing::error!("the note about the taskbar could not be removed: {e}"),
@@ -164,6 +184,14 @@ mod tests {
     #[test]
     fn otherwise_the_setting_as_it_is_now() {
         assert_eq!((original(None, 1), original(Some("what"), 1)), (1, 1));
+    }
+
+    #[test]
+    fn the_note_goes_only_when_the_setting_is_back() {
+        assert!(is_back(true, 0, 0) && is_back(true, 1, 1));
+        assert!(is_back(true, 2, 0), "only the auto-hide part is ours");
+        assert!(!is_back(true, 1, 0), "Windows did not take it");
+        assert!(!is_back(false, 0, 0), "without a taskbar nobody was there to take it");
     }
 
     #[test]

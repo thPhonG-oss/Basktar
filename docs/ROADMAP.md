@@ -39,6 +39,8 @@ Also not checked: sleep and wake, a real restart of Explorer (only the notice wa
 4. Tooltips, context menu, keyboard access and screen reader support.
 5. The sliding light.
 
+Left over from the phase 1 review: recover from a lost drawing device, apply auto-hide again if Explorer restarts without it, keep running when the log cannot be rotated, and a script that rebuilds the bar in a live process.
+
 Exit criteria:
 
 - A full working day without a wrong, missing or stale icon.

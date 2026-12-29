@@ -95,12 +95,30 @@ pub fn load(dir: &Path) -> Loaded {
     }
 }
 
-/// Writes beside the old file and swaps, so a crash cannot leave half a file.
 pub fn save(dir: &Path, c: &Config) -> io::Result<()> {
-    let text = toml::to_string(c).map_err(io::Error::other)?;
+    replace(dir, &toml::to_string(c).map_err(io::Error::other)?)
+}
+
+/// Writes beside the old file and swaps, so a crash cannot leave half a file.
+fn replace(dir: &Path, text: &str) -> io::Result<()> {
     let next = dir.join("config.toml.tmp");
     fs::write(&next, text)?;
     fs::rename(next, dir.join(FILE))
+}
+
+/// Adds the answer to the first question. A file that a person wrote keeps everything else as it is.
+pub fn save_answer(dir: &Path, c: &Config, hide: bool) -> io::Result<()> {
+    match fs::read_to_string(dir.join(FILE)) {
+        Ok(text) => {
+            // The first line, because further down it could end up inside a pin.
+            let rest = text.trim_start_matches('\u{feff}');
+            replace(dir, &format!("hide_windows_taskbar = {hide}\n{rest}"))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            save(dir, &Config { hide_windows_taskbar: Some(hide), ..c.clone() })
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +184,27 @@ mod tests {
         let l = load(&d);
         assert_eq!((l.config, l.problem.is_some(), l.may_save), (Config::default(), true, false));
         assert_eq!(fs::read_to_string(d.join("config.toml")).unwrap(), "scene = ");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_answer_leaves_a_hand_written_file_as_it_was() {
+        let d = folder("answer");
+        let mine = "\u{feff}# my bar\r\nscene = \"tide\" # the green one\r\n\r\n[[pinned]]\r\nname = \"A\"\r\npath = 'C:\\a.exe'\r\n";
+        fs::write(d.join("config.toml"), mine).unwrap();
+        save_answer(&d, &load(&d).config, true).unwrap();
+        let now = fs::read_to_string(d.join("config.toml")).unwrap();
+        assert!(now.ends_with(mine.trim_start_matches('\u{feff}')), "{now}");
+        let c = load(&d).config;
+        assert_eq!((c.hide_windows_taskbar, c.scene, c.pinned.len()), (Some(true), SceneChoice::Tide, 1));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn an_answer_without_a_file_writes_a_complete_one() {
+        let d = folder("fresh");
+        save_answer(&d, &Config::default(), false).unwrap();
+        assert_eq!(load(&d).config, Config { hide_windows_taskbar: Some(false), ..Config::default() });
         fs::remove_dir_all(d).unwrap();
     }
 

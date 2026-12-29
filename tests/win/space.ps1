@@ -34,6 +34,15 @@ try {
     Stop-Frame; [void]$p.WaitForExit(3000)
     Check "$n gives the space back" (Wait-Until { "$([W]::Work($b.X + 5, $b.Y + 5))" -eq "$was" } 1500)
   }
+  # Frame starts while something is already full screen: no notice announces that.
+  $f = Show-Full $b; $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'started' } 3000); Pause-Ui 900
+  Check 'starting under a full screen window stays out of the way' (![W]::IsWindowVisible((Get-Bar))) "front is ours: $([W]::GetForegroundWindow() -eq $f.Handle)"
+  [void][W]::SendMessageW((Get-Bar), [W]::RegisterWindowMessageW('TaskbarCreated'), [IntPtr]0, [IntPtr]0); Pause-Ui 700
+  Check 'also after Explorer restarts' (![W]::IsWindowVisible((Get-Bar)))
+  $f.Close(); Pause-Ui 900
+  Check 'and appears once that is gone' ([W]::IsWindowVisible((Get-Bar)))
+  Stop-Frame; [void]$p.WaitForExit(3000); [void](Wait-Until { "$([W]::Work($b.X + 5, $b.Y + 5))" -eq "$was" } 1500)
+  Remove-Item "$env:FRAME_HOME\frame.log"
   $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000); Start-Sleep -Milliseconds 400
   $held = [W]::Work($b.X + 5, $b.Y + 5); Stop-Process -Id $p.Id -Force
   $back = Wait-Until { "$([W]::Work($b.X + 5, $b.Y + 5))" -eq "$was" } 4000

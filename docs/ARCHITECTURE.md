@@ -110,5 +110,6 @@ The bar, from back to front: black, keys, light under running apps, one sliding 
 - A panic must not unwind into Windows: release builds abort, after a hook writes the log.
 - A bad settings file never prevents startup. Log it, keep the file, use defaults.
 - Frame changes one Windows setting: taskbar auto-hide. It writes the old value to disk first, changes it on the worker thread, and restores it on exit. After a crash, the next start reads the note and restores the setting when it exits (TD-7).
+- The shell announces full screen windows, but not the end of one that was there before Frame started. So Frame also looks each time another window comes to the front, and remembers which window covers the screen: a film stays uncovered while the person works on another monitor (**untested** with two real monitors).
 - Windows holds up every window on the desktop for 0.5 to 0.6 s when reserved space changes, once 1.8 s (measured on an unrelated window). Frame changes it once at start, after the bar and its icons are visible, and once at exit.
 - Reserved space at the bottom is released on exit. After a crash Windows takes it back by itself (measured, `tests/win/space.ps1`).

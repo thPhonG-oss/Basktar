@@ -84,7 +84,7 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         return LRESULT(0);
     }
     match m {
-        WM_APPBAR => Sender::new(h).send(Event::AppBar { code: w.0 as u32, on: l.0 != 0 }),
+        WM_APPBAR => Sender::new(h).send(Event::AppBar { code: w.0 as u32 }),
         _ if m == shell_restarted() => Sender::new(h).send(Event::ShellRestarted),
         WM_CLOSE => Sender::new(h).send(Event::Quit),
         WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),

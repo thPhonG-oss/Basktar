@@ -4,8 +4,9 @@ use crate::{
     home::Home,
     model::pointer::{Input, Pointer},
     platform::{
-        appbar::{self, AppBar},
-        icons, launch,
+        appbar::{self, AppBar, FrontWatch},
+        icons,
+        launch::{self, Outcome},
         monitor::{self, Monitor},
         status::{self, BatteryNotice},
         taskbar::Guard,
@@ -35,9 +36,10 @@ pub enum Event {
     /// A notice about reserved space: one of the `ABN_` codes.
     AppBar {
         code: u32,
-        on: bool,
     },
     ShellRestarted,
+    /// Another window came to the front.
+    FrontChanged,
     TimeChanged,
     BatteryChanged,
     /// Some Windows setting. There is no telling which.
@@ -54,7 +56,7 @@ pub enum Event {
     },
     Launched {
         key: usize,
-        error: Option<String>,
+        outcome: Outcome,
     },
     /// Premultiplied BGRA, or why there is none.
     Icon {
@@ -109,8 +111,9 @@ pub struct App {
     edge: Option<HWND>,
     guard: Option<Guard>,
     _battery: Option<BatteryNotice>,
-    /// Something covers the whole monitor, so the bar stays out of the way.
-    full_screen: bool,
+    /// The window that covers the whole monitor. The bar stays out of its way.
+    full_screen: Option<HWND>,
+    _front: Option<FrontWatch>,
     pointer: Pointer,
     /// Goes up with every rebuild, so that late icons of an older size are recognised.
     generation: u32,
@@ -132,7 +135,10 @@ impl App {
             _battery: BatteryNotice::new(bar)
                 .inspect_err(|e| tracing::error!("the battery level will not be updated: {e}"))
                 .ok(),
-            full_screen: false,
+            full_screen: None,
+            _front: FrontWatch::new(Sender::new(bar))
+                .inspect_err(|e| tracing::error!("full screen windows may go unnoticed: {e}"))
+                .ok(),
             pointer: Pointer::default(),
             generation: 0,
             icon_cache: home.data.join("icons"),
@@ -154,16 +160,16 @@ impl App {
                 self.show_looks();
                 window::after(self.bar, TIMER_SETTLE, SETTLE_MS);
             }
-            Event::AppBar { code: ABN_FULLSCREENAPP, on } => {
-                self.full_screen = on && self.view.as_ref().is_some_and(|v| appbar::front_covers(&v.monitor.rect));
+            Event::AppBar { code: ABN_FULLSCREENAPP } | Event::FrontChanged => {
                 self.reveal();
             }
-            Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE, .. } => self.reserve(),
+            Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE } => self.reserve(),
             Event::AppBar { .. } => {}
             Event::ShellRestarted => {
                 tracing::info!("the Windows shell has restarted");
                 self.space = None;
                 self.guard = None;
+                self.reveal();
                 self.reserve();
             }
             Event::TaskbarMoved(taskbar) => {
@@ -190,8 +196,9 @@ impl App {
                 self.draw(|s, g| s.set_light(g, key, false));
             }
             Event::Mouse { kind, x, y, at } => self.mouse(kind, x, y, at),
-            Event::Launched { key, error: None } => self.draw(|s, _| s.set_dimmed(key, false)),
-            Event::Launched { key, error: Some(e) } => {
+            Event::Launched { key, outcome: Outcome::Started } => self.draw(|s, _| s.set_dimmed(key, false)),
+            Event::Launched { key, outcome: Outcome::Cancelled } => self.draw(|s, g| s.set_light(g, key, false)),
+            Event::Launched { key, outcome: Outcome::Failed(e) } => {
                 let pin = &self.config.pinned[key];
                 tracing::warn!("{} did not launch ({}): {e}", pin.name, pin.path);
                 self.draw(|s, g| s.set_light(g, key, false).and_then(|()| s.set_dimmed(key, true)));
@@ -262,8 +269,10 @@ impl App {
         }
     }
 
-    fn reveal(&self) {
-        let change = if self.full_screen || self.view.is_none() { window::hide } else { window::show };
+    /// Shows the bar, unless something is full screen on its monitor. Called whenever that may have changed.
+    fn reveal(&mut self) {
+        self.full_screen = self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, self.full_screen));
+        let change = if self.full_screen.is_some() || self.view.is_none() { window::hide } else { window::show };
         change(self.bar);
         if let Some(edge) = self.edge {
             change(edge);
