@@ -1,0 +1,34 @@
+# Draws the bar over our own backdrop, captures only that part of the screen, and saves it enlarged.
+# look.ps1 -Grounds ember,sky,#151416 -Dpi 96 -Size auto   ->  target\look\<ground>-<dpi>-<size>.png
+param([string]$Grounds = 'ember,sky,#151416', [int]$Dpi = 96, [string]$Size = 'auto', [int]$Zoom = 4, [string]$Extra = '', [int]$HoverKey = -1, [string]$Tag = '')
+. "$PSScriptRoot\common.ps1"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$out = "$PSScriptRoot\..\..\target\look"; [void](New-Item -ItemType Directory -Force $out)
+$screen = [Windows.Forms.Screen]::AllScreens | Where-Object { [W]::Dpi($_.Bounds.X + 5, $_.Bounds.Y + 5) -eq $Dpi } | Select-Object -First 1
+if (!$screen) { "no monitor at $Dpi dpi"; exit 2 }
+$b = $screen.Bounds
+$mouse = New-Object W+P; [void][W]::GetCursorPos([ref]$mouse)
+$form = New-Object Windows.Forms.Form -Property @{ FormBorderStyle = 'None'; ShowInTaskbar = $false; TopMost = $true; StartPosition = 'Manual'; Bounds = $b; BackgroundImageLayout = 'Stretch' }
+try {
+  Set-Config "hide_windows_taskbar = false`n"
+  $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000); Stop-Frame; [void]$p.WaitForExit(3000)
+  $id = Get-Log | ForEach-Object { if ($_ -match "monitor (\S+) \S+ at $($b.X),$($b.Y) ") { $matches[1] } } | Select-Object -First 1
+  Set-Config "hide_windows_taskbar = false`nmonitor = '$id'`nsize = '$Size'`n$Extra"
+  foreach ($g in $Grounds -split ',') {
+    if ($g[0] -eq '#') { $form.BackgroundImage = $null; $form.BackColor = [Drawing.ColorTranslator]::FromHtml($g) }
+    else { $form.BackgroundImage = [Drawing.Image]::FromFile([IO.Path]::GetFullPath("$PSScriptRoot\..\..\docs\design\wallpapers\$g.jpg")) }
+    $form.Show(); $form.Refresh(); [Windows.Forms.Application]::DoEvents()
+    Remove-Item "$env:FRAME_HOME\frame.log" -ErrorAction SilentlyContinue
+    $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000)
+    [void](Wait-Until { (Get-Log) -match 'icons_ms' } 1500)
+    $r = [W]::Rect((Get-Bar))
+    if ($HoverKey -ge 0) { $k = $Dpi / 96; [W]::Go([int]($r.l + (116 + 54 * $HoverKey + 24) * $k), $r.b - [int](28 * $k)); Start-Sleep -Milliseconds 300 }
+    $pad = 14; $w = $r.w + 2 * $pad; $h = $r.h + $pad
+    $shot = New-Object Drawing.Bitmap $w, $h; $c = [Drawing.Graphics]::FromImage($shot)
+    $c.CopyFromScreen($r.l - $pad, $r.t - $pad, 0, 0, $shot.Size); $c.Dispose()
+    $big = New-Object Drawing.Bitmap ($w * $Zoom), ($h * $Zoom); $c = [Drawing.Graphics]::FromImage($big)
+    $c.InterpolationMode = 'NearestNeighbor'; $c.PixelOffsetMode = 'Half'; $c.DrawImage($shot, 0, 0, $big.Width, $big.Height); $c.Dispose()
+    $name = "$($g -replace '#', '')-$Dpi-$Size$Tag.png"; $big.Save("$out\$name"); "saved $name  bar $r"
+    Stop-Frame; [void]$p.WaitForExit(3000)
+  }
+} finally { $form.Close(); [void][W]::SetCursorPos($mouse.x, $mouse.y); Complete-Test }

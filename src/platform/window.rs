@@ -1,8 +1,13 @@
 //! Window classes, the window procedure and the message loop.
-use crate::app::{App, Event};
+use crate::{
+    app::{App, Event},
+    ui::layout::RectI,
+};
+use std::ops::ControlFlow;
 use windows::{
     Win32::{
         Foundation::*,
+        Graphics::{Dwm::DwmFlush, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Threading::*},
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
@@ -52,6 +57,14 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
     match m {
         WM_CLOSE => Sender::new(h).send(Event::Quit),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),
+        WM_TIMER => {
+            // Every timer is one-shot. SAFETY: our own window and timer.
+            if let Err(e) = unsafe { KillTimer(Some(h), w.0) } {
+                tracing::warn!("timer {}: {e}", w.0);
+            }
+            Sender::new(h).send(Event::Timer(w.0));
+        }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         // SAFETY: forwards exactly what Windows passed in.
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
@@ -85,14 +98,61 @@ pub fn create_bar(inst: HINSTANCE) -> Result<HWND> {
     }
 }
 
-pub fn run(app: &mut App) {
+/// Sends `Event::Timer(id)` once. Setting it again starts it over.
+pub fn after(window: HWND, id: usize, ms: u32) {
+    // SAFETY: our own window; without a callback it arrives as WM_TIMER.
+    if unsafe { SetTimer(Some(window), id, ms, None) } == 0 {
+        tracing::error!("timer {id} not set: {}", Error::from_thread());
+    }
+}
+
+/// Puts the window centred on the monitor with its lower edge at `bottom`, above other topmost windows.
+/// `region` is the part that is visible and takes the mouse.
+pub fn place(window: HWND, w: i32, h: i32, region: &[RectI], screen: &RECT, bottom: i32) -> Result<()> {
+    let x = screen.left + (screen.right - screen.left - w) / 2;
+    // SAFETY: our own window. The region belongs to Windows once it is set.
+    unsafe {
+        let all = CreateRectRgn(0, 0, 0, 0);
+        for r in region {
+            let part = CreateRectRgn(r.x, r.y, r.x + r.w, r.y + r.h);
+            CombineRgn(Some(all), Some(all), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        if SetWindowRgn(window, Some(all), false) == 0 {
+            let _ = DeleteObject(all.into());
+            return Err(Error::from_thread());
+        }
+        SetWindowPos(window, Some(HWND_TOPMOST), x, bottom - h, w, h, SWP_NOACTIVATE)
+    }
+}
+
+pub fn show(window: HWND) {
+    // SAFETY: our own window. ShowWindow returns the previous state, not an error.
+    unsafe {
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        // The first call may obey the launcher's start-up flags instead, so ask twice.
+        let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
+        if let Err(e) = DwmFlush() {
+            tracing::warn!("first frame: {e}");
+        }
+    }
+}
+
+pub fn hide(window: HWND) {
+    // SAFETY: as in `show`.
+    unsafe {
+        let _ = ShowWindow(window, SW_HIDE);
+    }
+}
+
+pub fn run(app: &mut App) -> Result<()> {
     let mut m = MSG::default();
     // SAFETY: a plain message loop; our own messages are taken out before they reach a window procedure.
     while unsafe { GetMessageW(&mut m, None, 0, 0) }.0 > 0 {
         match event_in(m.message, m.wParam, m.lParam) {
             Some(e) => {
-                if app.handle(e).is_break() {
-                    return;
+                if let ControlFlow::Break(end) = app.handle(e) {
+                    return end;
                 }
             }
             None => unsafe {
@@ -101,6 +161,7 @@ pub fn run(app: &mut App) {
             },
         }
     }
+    Ok(())
 }
 
 /// Asks a running Frame to quit. False if none is running.

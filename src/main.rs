@@ -9,6 +9,7 @@ mod ui;
 
 use platform::window;
 use std::process::ExitCode;
+use ui::scene::gfx;
 
 fn main() -> ExitCode {
     // Without a folder or a log there is nowhere to report to, so only the exit code tells.
@@ -37,9 +38,10 @@ fn run(home: &home::Home) -> windows::core::Result<()> {
         tracing::info!("already running");
         return Ok(());
     };
-    let _bar = window::create_bar(window::instance()?)?;
+    let _queue = gfx::prepare_thread()?;
+    let bar = window::create_bar(window::instance()?)?;
     tracing::info!("started, version {}", env!("CARGO_PKG_VERSION"));
-    window::run(&mut app::App::new(home));
+    let end = window::run(&mut app::App::new(home, bar)?);
     tracing::info!("stopped");
-    Ok(())
+    end
 }
