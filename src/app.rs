@@ -3,8 +3,10 @@ use crate::{
     config::{self, Config},
     home::Home,
     platform::{
+        icons,
         monitor::{self, Monitor},
-        status, window,
+        status,
+        window::{self, Sender},
     },
     ui::{
         layout::Layout,
@@ -13,7 +15,7 @@ use crate::{
         tokens,
     },
 };
-use std::ops::ControlFlow;
+use std::{ops::ControlFlow, path::PathBuf};
 use windows::{Win32::Foundation::HWND, core::Result};
 
 /// Everything that can happen to Frame. Sent through the UI thread's own Windows queue.
@@ -22,6 +24,12 @@ pub enum Event {
     Quit,
     DisplayChanged,
     Timer(usize),
+    /// Premultiplied BGRA, or why there is none.
+    Icon {
+        generation: u32,
+        key: usize,
+        result: std::result::Result<Vec<u8>, String>,
+    },
 }
 
 const TIMER_SETTLE: usize = 1;
@@ -33,7 +41,9 @@ struct View {
     monitor: Monitor,
     #[allow(dead_code)] // until task 7 looks up keys
     layout: Layout,
-    _scene: Scene,
+    scene: Scene,
+    /// Which keys show an icon or its stand-in.
+    dressed: Vec<bool>,
 }
 
 pub struct App {
@@ -41,6 +51,9 @@ pub struct App {
     bar: HWND,
     gfx: Gfx,
     view: Option<View>,
+    /// Goes up with every rebuild, so that late icons of an older size are recognised.
+    generation: u32,
+    icon_cache: PathBuf,
 }
 
 impl App {
@@ -49,7 +62,14 @@ impl App {
         if let Some(p) = &loaded.problem {
             tracing::warn!("settings not used, defaults apply until the file is fixed: {p}");
         }
-        let mut app = Self { config: loaded.config, bar, gfx: Gfx::new()?, view: None };
+        let mut app = Self {
+            config: loaded.config,
+            bar,
+            gfx: Gfx::new()?,
+            view: None,
+            generation: 0,
+            icon_cache: home.data.join("icons"),
+        };
         app.rebuild()?;
         tracing::info!("visible_ms={}", status::age_ms());
         Ok(app)
@@ -69,9 +89,32 @@ impl App {
                     return ControlFlow::Break(Err(e));
                 }
             }
+            Event::Icon { generation, key, result } if generation == self.generation => {
+                if let Err(e) = self.dress(key, result) {
+                    tracing::error!("icon {key} not shown: {e}");
+                }
+            }
+            Event::Icon { .. } => {}
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
+    }
+
+    fn dress(&mut self, key: usize, icon: std::result::Result<Vec<u8>, String>) -> Result<()> {
+        let Some(v) = &mut self.view else { return Ok(()) };
+        match icon {
+            Ok(bits) => v.scene.set_icon(&self.gfx, key, bits)?,
+            Err(e) => {
+                let pin = &self.config.pinned[key];
+                tracing::warn!("no icon for {} ({}): {e}", pin.name, pin.path);
+                v.scene.set_missing(&self.gfx, key, &pin.name)?;
+            }
+        }
+        let first = !std::mem::replace(&mut v.dressed[key], true);
+        if first && v.dressed.iter().all(|d| *d) {
+            tracing::info!("icons_ms={}", status::age_ms());
+        }
+        Ok(())
     }
 
     fn wanted_monitor(&self) -> Option<Monitor> {
@@ -124,7 +167,10 @@ impl App {
         let scene = Scene::new(&self.gfx, self.bar, &layout, &shape)?;
         window::place(self.bar, layout.w, layout.h, &raster::region(&shape), &monitor.rect, monitor.rect.bottom)?;
         window::show(self.bar);
-        self.view = Some(View { monitor, layout, _scene: scene });
+        self.generation += 1;
+        let pins = self.config.pinned[..layout.keys.len()].to_vec();
+        icons::load(pins, layout.icon, self.icon_cache.clone(), self.generation, Sender::new(self.bar));
+        self.view = Some(View { monitor, dressed: vec![false; layout.keys.len()], layout, scene });
         Ok(())
     }
 }
