@@ -18,22 +18,28 @@ Plan: [phase 1](superpowers/plans/2026-12-29-phase-1-visual-taskbar.md). Small s
 6. Reserved space, taskbar auto-hide with restore, and the edge guard (TD-7).
 7. Clock and battery.
 
-Exit criteria:
+Exit criteria, as of 2026-12-30:
 
-- Matches [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) at 100% and 125%, over dark and bright wallpapers and over a dark window.
-- After a kill, the next run puts the taskbar setting back.
-- Moves correctly when a display is unplugged, reconnected or rescaled.
-- Clicking the bar never takes focus from the current app.
-- With the Windows taskbar on auto-hide, the bottom edge belongs to Frame, and the Windows key still brings the taskbar back.
-- Meets the memory, idle CPU and startup budgets.
+| Criterion | Result |
+| --- | --- |
+| Matches [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) at 100% and 125%, over dark and bright wallpapers and a dark ground | Met, compared by eye on enlarged captures |
+| After a kill, the next run puts the taskbar setting back | Met |
+| Moves correctly when a display is unplugged, reconnected or rescaled | **Not checked.** Needs someone at the desk. |
+| Clicking the bar never takes focus from the current app | Met. A launched app comes to the front, except after a double click (see Phase 2). |
+| The bottom edge belongs to Frame, and the Windows key still brings the taskbar back | Met |
+| Meets the memory, idle CPU and startup budgets | Met |
+
+Also not checked: sleep and wake, a real restart of Explorer (only the notice was simulated), and a true cold start.
 
 ## Phase 2: functional taskbar
 
-1. First, a check that a bar that never activates may activate other windows, and drawings for the app menu, window list and tooltip.
+1. First, a check that a bar that never activates may activate other windows, including an app that was started with a double click, and drawings for the app menu, window list and tooltip.
 2. Window tracking and grouping, tested on the pure model.
 3. Running and active states, then activate, minimize and restore.
 4. Tooltips, context menu, keyboard access and screen reader support.
 5. The sliding light.
+
+Left over from the phase 1 review: recover from a lost drawing device, apply auto-hide again if Explorer restarts without it, keep running when the log cannot be rotated, and a script that rebuilds the bar in a live process.
 
 Exit criteria:
 

@@ -85,6 +85,8 @@ First match wins:
 
 Windows restricts which process may change the foreground window. A process that received the last input event is one of the allowed cases ([documented](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)), and a click on the bar should qualify. **Untested** for a window that itself never activates; this is the first thing Phase 2 checks.
 
+Measured in Phase 1: an app started by one click comes to the front. After a double click it opens behind the current app (2 of 2 times). Windows compares the app's start with the last click, and the second click is newer. `AllowSetForegroundWindow` succeeds but does not help, because it only covers apps that ask to come forward. The fix is to bring the new window forward ourselves once window tracking exists.
+
 ## Bar window
 
 `WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, `WS_EX_TOPMOST` and `WS_EX_NOREDIRECTIONBITMAP`. The last one skips the normal window bitmap, so only composition draws.
@@ -108,4 +110,6 @@ The bar, from back to front: black, keys, light under running apps, one sliding 
 - A panic must not unwind into Windows: release builds abort, after a hook writes the log.
 - A bad settings file never prevents startup. Log it, keep the file, use defaults.
 - Frame changes one Windows setting: taskbar auto-hide. It writes the old value to disk first, changes it on the worker thread, and restores it on exit. After a crash, the next start reads the note and restores the setting when it exits (TD-7).
-- Reserved space at the bottom is released on exit. **Untested** after a crash.
+- The shell announces full screen windows, but not the end of one that was there before Frame started. So Frame also looks each time another window comes to the front, and remembers which window covers the screen: a film stays uncovered while the person works on another monitor (**untested** with two real monitors).
+- Windows holds up every window on the desktop for 0.5 to 0.6 s when reserved space changes, once 1.8 s (measured on an unrelated window). Frame changes it once at start, after the bar and its icons are visible, and once at exit.
+- Reserved space at the bottom is released on exit. After a crash Windows takes it back by itself (measured, `tests/win/space.ps1`).

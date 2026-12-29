@@ -47,6 +47,29 @@ Reading it fairly:
 
 **The finding that matters:** most of the memory in a GPU-drawn app this small is the graphics driver, not the app. Using Windows' software device (WARP) for the one-time icon upload avoids loading the driver, and DWM still composites on the GPU. A screen capture of each was pixel-identical.
 
+## Phase 1
+
+The finished phase 1 bar: five apps, clock, battery, Inter built in. Same PC, 2026-12-30.
+
+| Metric | Budget | Result |
+| --- | --- | --- |
+| Bar visible, median of 7 | 400 ms | 87 ms (71 to 127) |
+| Icons after the bar, cached | | 0 to 1 ms |
+| Icons on the very first start | | 0.6 s in one run, 2.3 s in others |
+| Private working set | 25 MB | 7.4 MB |
+| Commit | 40 MB | 13.1 MB |
+| CPU over 20 s idle | < 16 ms | 0 ms |
+| Threads at idle | 20 | 11 |
+| Mouse arrives on a key, key changes on screen, median | 2 frames | 21 ms, of which up to 7 ms is the measuring |
+
+Inter added nothing measurable to the private working set and 0.8 MB to the program.
+
+**The finding that matters:** changing the reserved space stops every window on the desktop for 0.5 to 0.6 s, not only ours. Reserving first made the bar appear after 0.7 s. It now reserves after the bar and its icons are visible.
+
+Not measured: a true cold start after sign-in, and anything on battery.
+
+Scripts: `tests/win/bench.ps1`, `tests/win/latency.ps1`.
+
 ## Frame spike
 
 Bar, launcher content, seven app icons in two sizes and text, on the 100% monitor. Seven launches, then 15 s idle.
@@ -73,7 +96,7 @@ DWM does the blur, so it appears in no number above.
 | DWM CPU, content moving behind the bar, solid → glass, 3 rounds | 21.9 → 25.4, 25.0 → 23.7, 17.1 → 13.8 (% of one core) |
 | DWM GPU, same runs | 2.9 → 3.8, 2.9 → 7.5, 4.8 → 3.8 (%) |
 
-The order flips between rounds, so **no cost was detectable above desktop noise**. That does not show that blur is free. Phase 1 repeats it on an otherwise idle desktop, for longer, and on battery.
+The order flips between rounds, so **no cost was detectable above desktop noise**. That does not show that blur is free. Frame is black and uses none. If glass returns, repeat this on an otherwise idle desktop, for longer, and on battery.
 
 ## Risks
 
@@ -87,7 +110,7 @@ The order flips between rounds, so **no cost was detectable above desktop noise*
 
 ## Method
 
-From `prototypes/phase0`, in PowerShell:
+The product: see Phase 1 above. For the early comparisons, from `prototypes/phase0`, in PowerShell:
 
 ```powershell
 cargo build --release -p native-bar --target-dir target/native
