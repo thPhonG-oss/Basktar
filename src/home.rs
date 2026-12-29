@@ -26,6 +26,11 @@ impl Home {
         Ok(home)
     }
 
+    /// Exists while Frame has changed the Windows taskbar's setting, and holds what it was.
+    pub fn taskbar_note(&self) -> PathBuf {
+        self.data.join("taskbar.txt")
+    }
+
     fn pick(own: Option<OsString>, roaming: Option<OsString>, local: Option<OsString>) -> Option<Self> {
         match own.filter(|v| !v.is_empty()) {
             Some(dir) => Some(Self { config: dir.clone().into(), data: dir.into() }),

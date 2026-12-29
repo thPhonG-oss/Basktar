@@ -1,14 +1,12 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod app;
-#[allow(dead_code)] // until task 9 saves the first answer
 mod config;
 mod home;
 mod model;
 mod platform;
-#[allow(dead_code)] // until task 5 draws the bar
 mod ui;
 
-use platform::window;
+use platform::{taskbar, window};
 use std::process::ExitCode;
 use ui::scene::gfx;
 
@@ -39,10 +37,58 @@ fn run(home: &home::Home) -> windows::core::Result<()> {
         tracing::info!("already running");
         return Ok(());
     };
+    let config = settings(home);
+    let hide = config.hide_windows_taskbar == Some(true);
+
     let _queue = gfx::prepare_thread()?;
-    let bar = window::create_bar(window::instance()?)?;
+    let inst = window::instance()?;
+    let bar = window::create_bar(inst)?;
+    let edge = if hide { Some(window::create_edge(inst)?) } else { None };
+    let mut app = app::App::new(home, config, bar, edge)?;
     tracing::info!("started, version {}", env!("CARGO_PKG_VERSION"));
-    let end = window::run(&mut app::App::new(home, bar)?);
+
+    // Only now, with the bar on screen: this is slow, and it must not delay the bar.
+    let hidden = if hide {
+        taskbar::AutoHide::start(home.taskbar_note())
+            .inspect_err(|e| tracing::error!("the Windows taskbar is left alone: {e}"))
+            .ok()
+    } else {
+        // A crashed run may have left the taskbar on auto-hide before the person chose to keep it.
+        taskbar::restore_from_note(&home.taskbar_note());
+        None
+    };
+    let end = window::run(&mut app);
+    // The bar goes first, so that quitting looks immediate.
+    window::hide(bar);
+    if let Some(edge) = edge {
+        window::hide(edge);
+    }
+    drop(app);
+    if let Some(h) = hidden {
+        h.finish();
+    }
     tracing::info!("stopped");
     end
 }
+
+/// The settings, after asking the one question that needs an answer before the bar can be placed.
+fn settings(home: &home::Home) -> config::Config {
+    let config::Loaded { mut config, problem, may_save } = config::load(&home.config);
+    if let Some(p) = problem {
+        tracing::warn!("settings not used, defaults apply until the file is fixed: {p}");
+    }
+    if config.hide_windows_taskbar.is_none() && may_save {
+        config.hide_windows_taskbar = Some(window::ask("Frame", QUESTION));
+        if let Err(e) = config::save(&home.config, &config) {
+            tracing::error!("the answer was not saved, so the question will come again: {e}");
+        }
+    }
+    config
+}
+
+const QUESTION: &str = "Hide the Windows taskbar while Frame is running?
+
+Frame sits on the bottom edge of the screen, where the Windows taskbar is. \
+Choose Yes to let the Windows taskbar hide itself. Frame puts your setting back when it quits.
+
+Choose No to keep both. Frame will sit above it.";

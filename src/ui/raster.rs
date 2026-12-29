@@ -111,6 +111,7 @@ pub fn strip(scale: f32, glow: Rgb) -> Image {
 }
 
 /// Battery glyph in a 20 by 20 box.
+#[cfg_attr(not(test), allow(dead_code))] // until task 10
 pub fn battery(scale: f32, percent: u8) -> Image {
     let size = (20.0 * scale).round() as i32;
     let level = 10.4 * f32::from(percent.min(100)) / 100.0;

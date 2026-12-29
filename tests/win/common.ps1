@@ -44,11 +44,13 @@ public static class W {
 '@
 [void][W]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $script:Failed = 0
+$script:Checked = 0
 $script:Started = @()
 $env:FRAME_HOME = Join-Path $env:TEMP "frame-test-$PID-$([Guid]::NewGuid().ToString('N').Substring(0,6))"
 [void](New-Item -ItemType Directory $env:FRAME_HOME)
 
 function Check([string]$What, [bool]$Ok, [string]$Detail = '') {
+  $script:Checked++
   if (!$Ok) { $script:Failed++ }
   "$(if ($Ok) { 'PASS' } else { 'FAIL' })  $What$(if ($Detail) { "  [$Detail]" })"
 }
@@ -71,6 +73,6 @@ function Stop-Frame { $q = Start-Frame '--quit'; [void]$q.WaitForExit(3000) }
 function Complete-Test {
   foreach ($p in $script:Started) { if (!$p.HasExited) { Stop-Process -Id $p.Id -Force } }
   Remove-Item -LiteralPath $env:FRAME_HOME -Recurse -Force -ErrorAction SilentlyContinue
-  "$(if ($script:Failed) { "$($script:Failed) FAILED" } else { 'ALL PASS' })"
+  "$($script:Checked) checks, $($script:Failed) failed"
   if ($script:Failed) { exit 1 }
 }

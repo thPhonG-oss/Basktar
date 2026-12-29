@@ -1,7 +1,8 @@
 //! Window classes, the window procedure and the message loop.
-use crate::platform::appbar::WM_APPBAR;
 use crate::{
     app::{App, Event},
+    home::Home,
+    platform::{appbar::WM_APPBAR, taskbar},
     ui::layout::RectI,
 };
 use std::{ops::ControlFlow, sync::OnceLock};
@@ -16,6 +17,7 @@ use windows::{
 };
 
 const BAR_CLASS: PCWSTR = w!("FrameBar");
+const EDGE_CLASS: PCWSTR = w!("FrameEdge");
 const WM_EVENT: u32 = WM_APP + 1;
 
 /// Marks a `WM_EVENT` as ours. Any program may post any message to any window, and this one carries a pointer.
@@ -121,10 +123,57 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             Sender::new(h).send(Event::Timer(w.0));
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        // Windows may end the process as soon as this returns, so there is no time for the queue.
+        WM_ENDSESSION if w.0 != 0 => match Home::find() {
+            Ok(home) => taskbar::restore_from_note(&home.taskbar_note()),
+            Err(e) => tracing::error!("the taskbar setting could not be put back: {e}"),
+        },
         // SAFETY: forwards exactly what Windows passed in.
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
+}
+
+extern "system" fn edge_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if m == WM_MOUSEACTIVATE {
+        return LRESULT(MA_NOACTIVATE as isize);
+    }
+    // SAFETY: forwards exactly what Windows passed in.
+    unsafe { DefWindowProcW(h, m, w, l) }
+}
+
+const EX_STYLE: WINDOW_EX_STYLE =
+    WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0 | WS_EX_NOREDIRECTIONBITMAP.0);
+
+/// The empty window that keeps the mouse off the hidden Windows taskbar.
+pub fn create_edge(inst: HINSTANCE) -> Result<HWND> {
+    // SAFETY: as in `create_bar`.
+    unsafe {
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(edge_proc),
+            hInstance: inst,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: EDGE_CLASS,
+            ..Default::default()
+        });
+        CreateWindowExW(EX_STYLE, EDGE_CLASS, w!("Frame edge"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+    }
+}
+
+/// Lays the edge window along the bottom of `screen`, just under the bar in the stacking order.
+pub fn place_edge(edge: HWND, bar: HWND, screen: &RECT, height: i32) -> Result<()> {
+    // SAFETY: our own windows.
+    unsafe {
+        let w = screen.right - screen.left;
+        SetWindowPos(edge, Some(bar), screen.left, screen.bottom - height, w, height, SWP_NOACTIVATE)
+    }
+}
+
+/// A yes or no question in a plain Windows box.
+pub fn ask(title: &str, text: &str) -> bool {
+    let style = MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND;
+    // SAFETY: both strings outlive the call.
+    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), style) == IDYES }
 }
 
 pub fn instance() -> Result<HINSTANCE> {
@@ -148,8 +197,7 @@ pub fn create_bar(inst: HINSTANCE) -> Result<HWND> {
             lpszClassName: BAR_CLASS,
             ..Default::default()
         });
-        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-        CreateWindowExW(style, BAR_CLASS, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+        CreateWindowExW(EX_STYLE, BAR_CLASS, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
     }
 }
 
@@ -187,9 +235,14 @@ pub fn show(window: HWND) {
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         // The first call may obey the launcher's start-up flags instead, so ask twice.
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-        if let Err(e) = DwmFlush() {
-            tracing::warn!("first frame: {e}");
-        }
+    }
+}
+
+/// Waits until what was drawn is on the screen.
+pub fn wait_for_frame() {
+    // SAFETY: no preconditions.
+    if let Err(e) = unsafe { DwmFlush() } {
+        tracing::warn!("first frame: {e}");
     }
 }
 

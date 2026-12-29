@@ -1,6 +1,6 @@
 //! Owns everything and routes events. Runs only on the UI thread.
 use crate::{
-    config::{self, Config},
+    config::Config,
     home::Home,
     model::pointer::{Input, Pointer},
     platform::{
@@ -8,6 +8,7 @@ use crate::{
         icons, launch,
         monitor::{self, Monitor},
         status,
+        taskbar::Guard,
         window::{self, Mouse, Sender},
     },
     ui::{
@@ -37,6 +38,8 @@ pub enum Event {
         on: bool,
     },
     ShellRestarted,
+    /// A Windows taskbar moved. Holds its window handle.
+    TaskbarMoved(isize),
     Timer(usize),
     /// Position inside the bar's window, and the time of the message.
     Mouse {
@@ -62,6 +65,8 @@ const TIMER_SETTLE: usize = 1;
 const TIMER_LIGHT: usize = 1000;
 /// How long a clicked app may take to open before its light goes out.
 const LAUNCH_MS: u32 = 8000;
+/// Height of the strip that keeps the mouse off the hidden Windows taskbar.
+const EDGE: f32 = 2.0;
 /// Displays arrive one message at a time. Wait until they stop.
 const SETTLE_MS: u32 = 300;
 
@@ -82,6 +87,9 @@ pub struct App {
     gfx: Gfx,
     view: Option<View>,
     space: Option<AppBar>,
+    /// The strip on the screen edge. Only when the Windows taskbar hides itself.
+    edge: Option<HWND>,
+    guard: Option<Guard>,
     /// Something covers the whole monitor, so the bar stays out of the way.
     full_screen: bool,
     pointer: Pointer,
@@ -91,23 +99,23 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(home: &Home, bar: HWND) -> Result<Self> {
-        let loaded = config::load(&home.config);
-        if let Some(p) = &loaded.problem {
-            tracing::warn!("settings not used, defaults apply until the file is fixed: {p}");
-        }
+    /// With an `edge` window the bar takes the very edge of the screen. Without one it sits above the Windows taskbar.
+    pub fn new(home: &Home, config: Config, bar: HWND, edge: Option<HWND>) -> Result<Self> {
         let mut app = Self {
-            config: loaded.config,
+            config,
             bar,
             gfx: Gfx::new()?,
             view: None,
             space: None,
+            edge,
+            guard: None,
             full_screen: false,
             pointer: Pointer::default(),
             generation: 0,
             icon_cache: home.data.join("icons"),
         };
         app.rebuild()?;
+        window::wait_for_frame();
         tracing::info!("visible_ms={}", status::age_ms());
         Ok(app)
     }
@@ -132,7 +140,13 @@ impl App {
             Event::ShellRestarted => {
                 tracing::info!("the Windows shell has restarted");
                 self.space = None;
+                self.guard = None;
                 self.place();
+            }
+            Event::TaskbarMoved(taskbar) => {
+                if let Some(g) = &self.guard {
+                    g.taskbar_moved(taskbar);
+                }
             }
             Event::Timer(TIMER_SETTLE) => {
                 if let Err(e) = self.settle() {
@@ -165,17 +179,29 @@ impl App {
     fn place(&mut self) {
         let Some(v) = &self.view else { return };
         let space = self.space.get_or_insert_with(|| AppBar::register(self.bar));
-        let bottom = space.update(v.monitor.rect, v.layout.body.h);
+        let screen = v.monitor.rect;
+        let granted = space.update(screen, v.layout.body.h);
+        let bottom = if self.edge.is_some() { screen.bottom } else { granted };
         if let Err(e) = window::place(self.bar, v.layout.w, v.layout.h, &v.region, &v.monitor.rect, bottom) {
             tracing::error!("the bar could not be moved: {e}");
+        }
+        if let Some(edge) = self.edge {
+            if let Err(e) = window::place_edge(edge, self.bar, &screen, (EDGE * v.layout.scale).round() as i32) {
+                tracing::error!("the edge could not be moved: {e}");
+            }
+            if self.guard.is_none() {
+                self.guard = Guard::new(self.bar, edge, screen)
+                    .inspect_err(|e| tracing::error!("the screen edge is not guarded: {e}"))
+                    .ok();
+            }
         }
     }
 
     fn reveal(&self) {
-        if self.full_screen || self.view.is_none() {
-            window::hide(self.bar);
-        } else {
-            window::show(self.bar);
+        let change = if self.full_screen || self.view.is_none() { window::hide } else { window::show };
+        change(self.bar);
+        if let Some(edge) = self.edge {
+            change(edge);
         }
     }
 
@@ -258,6 +284,7 @@ impl App {
     /// Draws the bar for the monitors as they are now. Without any monitor it stays hidden until one appears.
     fn rebuild(&mut self) -> Result<()> {
         self.view = None;
+        self.guard = None;
         for m in monitor::list() {
             tracing::info!(
                 "monitor {} {}x{} at {},{} dpi {}",

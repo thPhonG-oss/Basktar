@@ -4,4 +4,5 @@ pub mod icons;
 pub mod launch;
 pub mod monitor;
 pub mod status;
+pub mod taskbar;
 pub mod window;
