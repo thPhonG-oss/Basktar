@@ -4,6 +4,7 @@ use crate::{
     home::Home,
     model::{
         apps::{Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
+        focus::{Do, Focus, Press},
         menu::{Command, Menu},
         pointer::{Input, Look, Pointer},
     },
@@ -52,6 +53,12 @@ pub enum Event {
     AppBar {
         code: u32,
     },
+    /// Alt + B.
+    Hotkey,
+    /// A key press while the bar has the keyboard.
+    Press(Press),
+    /// Another window has the keyboard now.
+    KeyboardLost,
     ShellRestarted,
     /// The program file behind each pinned app, where there is one.
     Targets(Vec<Option<String>>),
@@ -169,6 +176,8 @@ struct Popup {
     going: Vec<WindowId>,
     /// Wheel movement that did not make a full row yet.
     wheel: i32,
+    /// Opened with the keyboard, so Esc goes back to the key and not to the window from before.
+    by_keys: bool,
 }
 
 impl Popup {
@@ -231,6 +240,10 @@ pub struct App {
     /// The window that covers the whole monitor. The bar stays out of its way.
     full_screen: Option<HWND>,
     pointer: Pointer,
+    /// Where the keyboard is, while the bar has it.
+    focus: Focus,
+    /// The window that had the keyboard before the bar.
+    focus_back: Option<WindowId>,
     tip: Tip,
     popup: Option<Popup>,
     /// Windows that Windows hid because they hang.
@@ -273,6 +286,8 @@ impl App {
                 .ok(),
             full_screen: None,
             pointer: Pointer::default(),
+            focus: Focus::default(),
+            focus_back: None,
             tip: Tip::default(),
             popup: None,
             hung: vec![],
@@ -287,6 +302,9 @@ impl App {
             .inspect_err(|e| tracing::error!("open windows are not followed: {e}"))
             .ok();
         app.look_around(&[]);
+        if let Err(e) = window::take_hotkey(bar) {
+            tracing::warn!("Alt + B belongs to another program: {e}");
+        }
         app.rebuild()?;
         window::wait_for_frame();
         tracing::info!("visible_ms={}", status::age_ms());
@@ -298,10 +316,14 @@ impl App {
         match e {
             Event::Quit => return ControlFlow::Break(Ok(())),
             Event::Popup(input) => self.popup_input(input),
+            Event::Hotkey => self.hotkey(),
+            Event::Press(p) => self.press(p),
+            Event::KeyboardLost => self.leave(false),
             Event::Name { path, name } => {
                 self.names.insert(path, name);
             }
             Event::DisplayChanged => {
+                self.leave(true);
                 self.close_popup(false);
                 self.hide_name();
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
@@ -451,6 +473,7 @@ impl App {
         self.full_screen =
             self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, front, self.full_screen));
         if self.full_screen.is_some() {
+            self.leave(false);
             self.close_popup(false);
             self.hide_name();
         }
@@ -688,6 +711,7 @@ impl App {
         let front = windows::front();
         match &self.popup {
             Some(p) if front.map(|f| f.0) == self.popup_window.map(|w| w.0 as isize) => p.back.map(windows::main_of),
+            _ if front.map(|f| f.0) == Some(self.bar.0 as isize) => self.focus_back.map(windows::main_of),
             _ => front.map(windows::main_of),
         }
     }
@@ -698,15 +722,89 @@ impl App {
         own.unwrap_or(&key.pin.name).clone()
     }
 
-    /// Opens the menu of a key, or the list of its windows.
-    fn open_popup(&mut self, of: Key, list: bool) {
-        // From one menu to the next, the focus still belongs to the window from before.
+    fn key_ids(&self) -> Vec<KeyId> {
+        self.view.as_ref().map(|v| v.keys.iter().map(|k| k.id).collect()).unwrap_or_default()
+    }
+
+    /// Alt + B: gives the bar the keyboard, or takes it away again.
+    fn hotkey(&mut self) {
+        if self.focus.at().is_some() {
+            return self.leave(true);
+        }
         let back = self.popup.as_ref().map_or_else(windows::front, |p| p.back);
+        self.close_popup(false);
+        let ids = self.key_ids();
+        let active =
+            ids.iter().position(|id| self.apps.position(*id).is_some_and(|i| self.apps.light(i) == Light::Active));
+        self.enter(back, active);
+    }
+
+    /// Gives the bar the keyboard, on this key.
+    fn enter(&mut self, back: Option<WindowId>, at: Option<usize>) {
+        if self.full_screen.is_some() || !self.focus.enter(&self.key_ids(), at) {
+            return;
+        }
+        self.focus_back = back;
+        if window::take_keyboard(self.bar) {
+            self.show_focus();
+        } else {
+            tracing::info!("the bar did not get the keyboard");
+            self.leave(false);
+        }
+    }
+
+    /// `give_back` returns the keyboard to where it was. Not when another window has just taken it.
+    fn leave(&mut self, give_back: bool) {
+        if self.focus.at().is_none() {
+            return;
+        }
+        self.focus.leave();
+        self.show_focus();
+        if give_back && let Some(back) = self.focus_back {
+            windows::focus(back);
+        }
+    }
+
+    fn show_focus(&mut self) {
+        let at = self.focus.at();
+        tracing::debug!("keyboard on {}", at.map_or("-".into(), |a| a.to_string()));
+        self.draw(|s, _| s.set_focus(at));
+        // The name helps here as much as with the mouse, and there is nothing to wait for.
+        self.hide_name();
+        self.tip.over = at;
+        if at.is_some() {
+            self.show_name();
+        }
+    }
+
+    fn press(&mut self, p: Press) {
+        let ids = self.key_ids();
+        let Some(what) = self.focus.press(&ids, p) else { return self.show_focus() };
+        let key = |id| self.view.as_ref()?.keys.iter().find(|k| k.id == id).cloned();
+        match what {
+            Do::Leave => self.leave(true),
+            Do::Click(id) | Do::NewWindow(id) => {
+                let Some(key) = key(id) else { return };
+                self.leave(true);
+                self.click(key, what == Do::NewWindow(id), true);
+            }
+            Do::Menu(id) => {
+                let Some(key) = key(id) else { return };
+                let back = self.focus_back;
+                self.leave(false);
+                self.open_popup(key, false, back, true);
+            }
+        }
+    }
+
+    /// Opens the menu of a key, or the list of its windows.
+    /// `back` is the window that had the keyboard before, and `by_keys` whether the keyboard opened it.
+    fn open_popup(&mut self, of: Key, list: bool, back: Option<WindowId>, by_keys: bool) {
         self.close_popup(false);
         self.hide_name();
         let windows = self.apps.windows_of(of.id);
         let mut hung = false;
-        let menu = if list {
+        let mut menu = if list {
             let rows = windows.into_iter().map(|(id, state)| (id, windows::title(id), state)).collect();
             Menu::list(&self.name_of(&of), rows)
         } else {
@@ -721,7 +819,10 @@ impl App {
             "menu"
         };
         tracing::debug!("{what} of {}", of.pin.path);
-        if let Err(e) = self.try_open(of, list, menu, back) {
+        if by_keys {
+            menu.key(crate::model::menu::Key::Down);
+        }
+        if let Err(e) = self.try_open(of, list, menu, back, by_keys) {
             self.popup = None;
             if let Err(e) = self.start_over(e) {
                 tracing::error!("Frame cannot draw any more: {e}");
@@ -731,7 +832,7 @@ impl App {
         self.show_looks();
     }
 
-    fn try_open(&mut self, of: Key, list: bool, menu: Menu, back: Option<WindowId>) -> Result<()> {
+    fn try_open(&mut self, of: Key, list: bool, menu: Menu, back: Option<WindowId>, by_keys: bool) -> Result<()> {
         let Some((v, at)) = self.view.as_ref().and_then(|v| Some((v, v.keys.iter().position(|k| k.id == of.id)?)))
         else {
             return Ok(());
@@ -748,8 +849,22 @@ impl App {
         let (place, region) = self.popup_place(&layout);
         let windows = self.apps.windows_of(of.id).into_iter().map(|(w, _)| w).collect();
         let (opened, pressed, closed, going, wheel) = (Instant::now(), None, None, vec![], 0);
-        self.popup =
-            Some(Popup { of, list, menu, layout, scene, canvas, back, opened, windows, pressed, closed, going, wheel });
+        self.popup = Some(Popup {
+            of,
+            list,
+            menu,
+            layout,
+            scene,
+            canvas,
+            back,
+            opened,
+            windows,
+            pressed,
+            closed,
+            going,
+            wheel,
+            by_keys,
+        });
         popup::open(window, place, &region)
     }
 
@@ -832,7 +947,18 @@ impl App {
                 p.menu.point(None);
                 self.redraw_popup();
             }
-            popup::Input::Close => return self.close_popup(true),
+            popup::Input::Close => {
+                let (id, back, by_keys) = (p.of.id, p.back, p.by_keys);
+                if !by_keys {
+                    return self.close_popup(true);
+                }
+                let at = self.key_ids().iter().position(|k| *k == id);
+                // First the bar, then hide: Windows lets us pass the keyboard on only while we have it.
+                let popup = self.popup.take();
+                self.enter(back, at);
+                self.popup = popup;
+                return self.close_popup(false);
+            }
             popup::Input::Lost => return self.close_popup(false),
         }
         if let Some(p) = &mut self.popup
@@ -915,7 +1041,8 @@ impl App {
                 && closed != Some((key.id, false))
                 && self.popup.is_none()
             {
-                self.open_popup(key, false);
+                let back = self.menu_back();
+                self.open_popup(key, false, back, false);
             }
             return;
         }
@@ -938,19 +1065,35 @@ impl App {
         }
         // While the row is about to change, the model is ahead of what the person sees. Go by what they see.
         let Some(key) = clicked.and_then(|k| self.view.as_ref()?.keys.get(k)).cloned() else { return };
-        // What a click does depends on what is open and in front, so make sure of both.
+        self.click(key, extra, false);
+    }
+
+    /// What has the keyboard, for giving it back after a menu. Another menu passes on what it was told.
+    fn menu_back(&self) -> Option<WindowId> {
+        match &self.popup {
+            Some(p) => p.back,
+            None if self.focus.at().is_some() => self.focus_back,
+            None => windows::front(),
+        }
+    }
+
+    /// Does what a click on a key means now. `extra` asks for another window of the app.
+    fn click(&mut self, key: Key, extra: bool, by_keys: bool) {
+        // That depends on what is open and in front, so make sure of both.
         let dead: Vec<WindowId> = self.apps.windows().filter(|w| !windows::exists(*w)).collect();
         for w in dead {
             self.window(Notice::Gone(w));
         }
-        self.apps.on(Change::Front(self.front()));
+        let front = if by_keys { self.focus_back.map(windows::main_of) } else { self.front() };
+        self.apps.on(Change::Front(front));
         let action = self.apps.position(key.id).map_or(Action::Launch, |i| self.apps.click(i));
         match action {
             Action::Raise(id) if !extra => windows::raise(id),
             Action::Minimize(id) if !extra => windows::minimize(id),
             Action::List if !extra => {
-                if self.just_closed.take() != Some((key.id, true)) {
-                    self.open_popup(key, true);
+                if self.just_closed.take() != Some((key.id, true)) || by_keys {
+                    let back = if by_keys { self.focus_back } else { self.menu_back() };
+                    self.open_popup(key, true, back, by_keys);
                 }
             }
             _ => self.launch(&key),
@@ -1071,6 +1214,10 @@ impl App {
             self.pointer = Pointer::default();
             self.compose(monitor)?;
             self.place();
+            if self.focus.at().is_some() {
+                self.focus.follow(&self.key_ids());
+                self.show_focus();
+            }
         }
         self.show_lights();
         Ok(())

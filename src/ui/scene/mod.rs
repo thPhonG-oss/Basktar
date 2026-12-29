@@ -49,6 +49,9 @@ pub struct Scene {
     ring: SpriteVisual,
     ring_pad: i32,
     active: Option<usize>,
+    /// Around the key that has the keyboard.
+    outline: SpriteVisual,
+    outline_pad: i32,
 }
 
 /// A group beside the keys, replaced as a whole when it changes.
@@ -113,6 +116,10 @@ impl Scene {
                 icon: None,
             });
         }
+        let picture = raster::outline(l);
+        let outline = g.sprite(&g.image(&picture)?, picture.w, picture.h)?;
+        outline.SetOpacity(0.0)?;
+        children.InsertAtTop(&outline)?;
         canvas.0.SetRoot(&root)?;
         let side = |at| Side { at, shown: None };
         Ok(Self {
@@ -125,6 +132,8 @@ impl Scene {
             ring,
             ring_pad: raster::ring_pad(l.scale),
             active: None,
+            outline,
+            outline_pad: raster::outline_pad(l.scale),
         })
     }
 
@@ -234,6 +243,14 @@ impl Scene {
             }
         }
         fade(g, &self.ring, 1.0, LIGHT_MS, self.animate)
+    }
+
+    /// Shows which key has the keyboard. At once, because it follows key presses.
+    pub fn set_focus(&mut self, key: Option<usize>) -> Result<()> {
+        if let Some(k) = key.and_then(|k| self.keys.get(k)) {
+            self.outline.SetOffset(at(k.home.x - self.outline_pad, k.home.y - self.outline_pad))?;
+        }
+        self.outline.SetOpacity(if key.is_some() { 1.0 } else { 0.0 })
     }
 
     pub fn set_dimmed(&mut self, key: usize, on: bool) -> Result<()> {

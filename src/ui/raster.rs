@@ -203,13 +203,11 @@ pub fn ring(l: &Layout, p: &Palette) -> Image {
 }
 
 /// Room around the key for the keyboard outline.
-#[allow(dead_code)] // until the bar can take the focus
 pub fn outline_pad(scale: f32) -> i32 {
     ((FOCUS_GAP + FOCUS_WIDTH) * scale).ceil() as i32
 }
 
 /// The outline around the key that has the keyboard. Its corners run parallel to those of the key.
-#[allow(dead_code)] // until the bar can take the focus
 pub fn outline(l: &Layout) -> Image {
     let (pad, s) = (outline_pad(l.scale), l.scale);
     let (w, h) = (l.key.0 + 2 * pad, l.key.1 + 2 * pad);

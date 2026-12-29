@@ -32,6 +32,8 @@ public static class W {
   [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string s);
+  public static void Hold(byte k) { keybd_event(k, 0, 0, UIntPtr.Zero); }
+  public static void Release(byte k) { keybd_event(k, 0, 2, UIntPtr.Zero); }
   public static void Key(byte k) { keybd_event(k, 0, 1, UIntPtr.Zero); keybd_event(k, 0, 3, UIntPtr.Zero); }
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int how);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
@@ -61,6 +63,7 @@ public static class W {
 [void][W]::SetProcessDpiAwarenessContext([IntPtr](-4))
 $script:Failed = 0
 $script:Checked = 0
+$script:Began = Get-Date
 $script:Started = @()
 $env:FRAME_HOME = Join-Path $env:TEMP "frame-test-$PID-$([Guid]::NewGuid().ToString('N').Substring(0,6))"
 [void](New-Item -ItemType Directory $env:FRAME_HOME)
