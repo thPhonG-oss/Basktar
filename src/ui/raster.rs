@@ -202,6 +202,30 @@ pub fn ring(l: &Layout, p: &Palette) -> Image {
     })
 }
 
+/// Room around the key for the keyboard outline.
+#[allow(dead_code)] // until the bar can take the focus
+pub fn outline_pad(scale: f32) -> i32 {
+    ((FOCUS_GAP + FOCUS_WIDTH) * scale).ceil() as i32
+}
+
+/// The outline around the key that has the keyboard. Its corners run parallel to those of the key.
+#[allow(dead_code)] // until the bar can take the focus
+pub fn outline(l: &Layout) -> Image {
+    let (pad, s) = (outline_pad(l.scale), l.scale);
+    let (w, h) = (l.key.0 + 2 * pad, l.key.1 + 2 * pad);
+    let gap = FOCUS_GAP * s;
+    let inner = RectF {
+        cx: w as f32 / 2.0,
+        cy: h as f32 / 2.0,
+        hw: l.key.0 as f32 / 2.0 + gap,
+        hh: l.key.1 as f32 / 2.0 + gap,
+    };
+    draw(w, h, |x, y| {
+        let d = rounded(x, y, &inner, (KEY_RADIUS + FOCUS_GAP) * s);
+        [255.0, 255.0, 255.0, cover(d - FOCUS_WIDTH * s) * (1.0 - cover(d))]
+    })
+}
+
 /// Light leaking out from under a running app's key. Its top edge belongs at the key's bottom edge.
 pub fn strip(scale: f32, glow: Rgb) -> Image {
     let reach = 2.0 * LIGHT_FALLOFF;
@@ -374,6 +398,17 @@ mod tests {
         assert!(on(Glyph::Plus, 50, 50) && on(Glyph::Plus, 50, 25) && !on(Glyph::Plus, 30, 30));
         assert!(on(Glyph::Close, 50, 50) && on(Glyph::Close, 32, 32) && !on(Glyph::Close, 50, 30));
         assert!(!on(Glyph::Pin, 5, 5));
+    }
+
+    #[test]
+    fn the_keyboard_outline_leaves_a_gap_around_the_key() {
+        let l = five_keys();
+        let o = outline(&l);
+        assert_eq!((o.w, o.h), (48 + 10, 44 + 10));
+        let row: Vec<u8> = (0..7).map(|x| o.at(x, o.h / 2)[3]).collect();
+        assert_eq!(row, [255, 255, 0, 0, 0, 0, 0], "2 wide, then 3 free");
+        // It must not touch the next key, nor leave the bar.
+        assert!(outline_pad(1.0) < l.keys[1].x - l.keys[0].x - l.key.0 && outline_pad(1.0) < l.keys[0].y);
     }
 
     #[test]
