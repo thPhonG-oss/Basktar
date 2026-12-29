@@ -4,6 +4,8 @@ mod app;
 mod config;
 mod home;
 mod platform;
+#[allow(dead_code)] // until task 5 draws the bar
+mod ui;
 
 use platform::window;
 use std::process::ExitCode;

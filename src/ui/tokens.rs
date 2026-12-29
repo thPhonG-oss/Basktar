@@ -1,0 +1,152 @@
+//! Design values, in px at 96 DPI. The source is `docs/design/tokens.json`; a test keeps the two equal.
+use crate::config::{SceneChoice, SizeChoice};
+
+pub const KEY_RADIUS: f32 = 11.0;
+pub const KEY_GAP: f32 = 6.0;
+pub const BAR_RADIUS: f32 = 24.0;
+/// Concave corner where the bar meets the screen edge.
+pub const JOINT: f32 = 22.0;
+pub const SIDE_PADDING: f32 = 13.0;
+/// Width of the clock and battery groups until the full side groups exist.
+pub const SIDE_GROUP_MVP: f32 = 72.0;
+pub const SIDE_INNER: f32 = 9.0;
+/// Free width that must remain when the bar is full: 24 on each side.
+pub const SCREEN_MARGIN: f32 = 48.0;
+pub const HAIRLINE: f32 = 0.8;
+pub const HAIRLINE_ALPHA: f32 = 0.34;
+/// Exponent of the superellipse corners: 2^1.35.
+pub const CORNER_N: f32 = 2.549;
+pub const LIGHT_W: f32 = 28.0;
+pub const LIGHT_H: f32 = 1.2;
+pub const LIGHT_FALLOFF: f32 = 3.0;
+pub const LIGHT_OFFSET: f32 = 1.0;
+/// Colour stops from top to bottom.
+pub const KEY_GRADIENT: [(Rgb, f32); 3] =
+    [(Rgb([0x2A, 0x2C, 0x30]), 0.0), (Rgb([0x1D, 0x1F, 0x22]), 0.6), (Rgb([0x18, 0x19, 0x1C]), 1.0)];
+pub const KEY_HOVER: [(Rgb, f32); 2] = [(Rgb([0x34, 0x36, 0x3B]), 0.0), (Rgb([0x26, 0x28, 0x2C]), 1.0)];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rgb(pub [u8; 3]);
+
+/// What changes with the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    pub glow: Rgb,
+}
+
+pub fn palette(scene: SceneChoice, windows_is_light: bool) -> Palette {
+    let glow = match (scene, windows_is_light) {
+        (SceneChoice::Sky, _) | (SceneChoice::Auto, true) => [0xCD, 0xEE, 0xFF],
+        (SceneChoice::Dune, _) => [0xFF, 0xF1, 0xDF],
+        (SceneChoice::Tide, _) => [0xA6, 0xF5, 0xDD],
+        (SceneChoice::Ember, _) | (SceneChoice::Auto, false) => [0xFF, 0xD2, 0xA8],
+    };
+    Palette { glow: Rgb(glow) }
+}
+
+/// The dimensions that change with the bar's size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    pub bar: f32,
+    pub key_w: f32,
+    pub key_h: f32,
+    pub icon: f32,
+}
+
+/// `effective_height` is the monitor's height in px at 96 DPI.
+pub fn metrics(size: SizeChoice, effective_height: f32) -> Metrics {
+    let size = match size {
+        SizeChoice::Auto if effective_height < 800.0 => SizeChoice::Compact,
+        SizeChoice::Auto if effective_height < 1300.0 => SizeChoice::Regular,
+        SizeChoice::Auto => SizeChoice::Large,
+        fixed => fixed,
+    };
+    let (bar, key_w, key_h, icon) = match size {
+        SizeChoice::Compact => (48.0, 42.0, 38.0, 26.0),
+        SizeChoice::Large => (64.0, 56.0, 52.0, 36.0),
+        SizeChoice::Regular | SizeChoice::Auto => (56.0, 48.0, 44.0, 30.0),
+    };
+    Metrics { bar, key_w, key_h, icon }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn near(name: &str, ours: f32, file: &Value) {
+        let file = file.as_f64().unwrap_or_else(|| panic!("{name} is not in tokens.json")) as f32;
+        assert!((ours - file).abs() < 0.005, "{name}: {ours} here, {file} in tokens.json");
+    }
+
+    fn hex(v: &Value) -> Rgb {
+        let s = v.as_str().unwrap();
+        Rgb([1, 3, 5].map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()))
+    }
+
+    #[test]
+    fn constants_match_the_design_file() {
+        let t: Value = serde_json::from_str(include_str!("../../docs/design/tokens.json")).unwrap();
+        let bar = &t["bar"];
+        for (name, ours, file) in [
+            ("KEY_RADIUS", KEY_RADIUS, &bar["keyRadius"]),
+            ("KEY_GAP", KEY_GAP, &bar["keyGap"]),
+            ("BAR_RADIUS", BAR_RADIUS, &bar["radius"]),
+            ("JOINT", JOINT, &bar["joint"]),
+            ("SIDE_PADDING", SIDE_PADDING, &bar["sidePadding"]),
+            ("SIDE_GROUP_MVP", SIDE_GROUP_MVP, &bar["sideGroupMvp"]),
+            ("SIDE_INNER", SIDE_INNER, &bar["sideInner"]),
+            ("HAIRLINE", HAIRLINE, &t["hairline"]["width"]),
+            ("CORNER_N", CORNER_N, &t["cornerShape"]["exponent"]),
+            ("LIGHT_W", LIGHT_W, &t["light"]["running"]["width"]),
+            ("LIGHT_H", LIGHT_H, &t["light"]["running"]["height"]),
+            ("LIGHT_FALLOFF", LIGHT_FALLOFF, &t["light"]["running"]["falloff"]),
+            ("LIGHT_OFFSET", LIGHT_OFFSET, &t["light"]["running"]["offset"]),
+        ] {
+            near(name, ours, file);
+        }
+        assert_eq!(
+            t["hairline"]["color"],
+            format!("rgba(255,255,255,{})", HAIRLINE_ALPHA.to_string().trim_start_matches('0'))
+        );
+        for (choice, name) in
+            [(SizeChoice::Compact, "compact"), (SizeChoice::Regular, "regular"), (SizeChoice::Large, "large")]
+        {
+            let (m, f) = (metrics(choice, 1000.0), &bar["sizes"][name]);
+            near(name, m.bar, &f["height"]);
+            near(name, m.key_w, &f["key"][0]);
+            near(name, m.key_h, &f["key"][1]);
+            near(name, m.icon, &f["icon"]);
+        }
+        for (choice, name) in [
+            (SceneChoice::Sky, "sky"),
+            (SceneChoice::Dune, "dune"),
+            (SceneChoice::Tide, "tide"),
+            (SceneChoice::Ember, "ember"),
+        ] {
+            assert_eq!(palette(choice, false).glow, hex(&t["scene"][name]["glow"]), "{name}");
+        }
+        for (stops, name) in [(&KEY_GRADIENT[..], "gradient"), (&KEY_HOVER[..], "hover")] {
+            let file = t["key"][name].as_array().unwrap();
+            assert_eq!(stops.len(), file.len());
+            for (s, f) in stops.iter().zip(file) {
+                assert_eq!(s.0, hex(&f[0]));
+                near(name, s.1, &f[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn auto_scene_follows_windows() {
+        assert_eq!(palette(SceneChoice::Auto, true), palette(SceneChoice::Sky, false));
+        assert_eq!(palette(SceneChoice::Auto, false), palette(SceneChoice::Ember, false));
+    }
+
+    #[test]
+    fn size_follows_effective_height() {
+        for (h, bar) in [(799.0, 48.0), (800.0, 56.0), (1299.0, 56.0), (1300.0, 64.0)] {
+            assert_eq!(metrics(SizeChoice::Auto, h).bar, bar, "at {h}");
+        }
+        assert_eq!(metrics(SizeChoice::Large, 700.0).bar, 64.0);
+    }
+}
