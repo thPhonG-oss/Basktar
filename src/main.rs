@@ -1,5 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 mod app;
+#[allow(dead_code)] // until task 9 saves the first answer
+mod config;
 mod home;
 mod platform;
 
@@ -12,7 +14,7 @@ fn main() -> ExitCode {
     if home::start_log(&home).is_err() {
         return ExitCode::from(2);
     }
-    match run() {
+    match run(&home) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!("stopped by an error: {e}");
@@ -21,7 +23,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> windows::core::Result<()> {
+fn run(home: &home::Home) -> windows::core::Result<()> {
     if std::env::args().any(|a| a == "--quit") {
         if !window::ask_to_quit()? {
             tracing::info!("nothing to quit");
@@ -35,7 +37,7 @@ fn run() -> windows::core::Result<()> {
     };
     let _bar = window::create_bar(window::instance()?)?;
     tracing::info!("started, version {}", env!("CARGO_PKG_VERSION"));
-    window::run(&mut app::App {});
+    window::run(&mut app::App::new(home));
     tracing::info!("stopped");
     Ok(())
 }
