@@ -18,6 +18,7 @@ use windows::{
 
 const BAR_CLASS: PCWSTR = w!("FrameBar");
 const EDGE_CLASS: PCWSTR = w!("FrameEdge");
+const TIP_CLASS: PCWSTR = w!("FrameTip");
 const WM_EVENT: u32 = WM_APP + 1;
 
 /// Marks a `WM_EVENT` as ours. Any program may post any message to any window, and this one carries a pointer.
@@ -164,16 +165,26 @@ const EX_STYLE: WINDOW_EX_STYLE =
 
 /// The empty window that keeps the mouse off the hidden Windows taskbar.
 pub fn create_edge(inst: HINSTANCE) -> Result<HWND> {
+    create_quiet(inst, EDGE_CLASS)
+}
+
+/// The window for the name of an app.
+pub fn create_tip(inst: HINSTANCE) -> Result<HWND> {
+    create_quiet(inst, TIP_CLASS)
+}
+
+/// A window that never takes the focus and does nothing with the mouse.
+fn create_quiet(inst: HINSTANCE, class: PCWSTR) -> Result<HWND> {
     // SAFETY: as in `create_bar`.
     unsafe {
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(edge_proc),
             hInstance: inst,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: EDGE_CLASS,
+            lpszClassName: class,
             ..Default::default()
         });
-        CreateWindowExW(EX_STYLE, EDGE_CLASS, w!("Frame edge"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+        CreateWindowExW(EX_STYLE, class, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
     }
 }
 
@@ -259,6 +270,12 @@ pub fn origin(window: HWND) -> (i32, i32) {
         tracing::warn!("where is the bar: {e}");
     }
     (r.left, r.top)
+}
+
+/// Forgets a timer that has not fired yet.
+pub fn cancel(window: HWND, id: usize) {
+    // SAFETY: our own window. An error only means that there was no such timer.
+    let _ = unsafe { KillTimer(Some(window), id) };
 }
 
 pub fn show(window: HWND) {

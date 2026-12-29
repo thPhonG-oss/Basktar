@@ -25,6 +25,11 @@ pub const MENU_PAD: f32 = 12.0;
 pub const MENU_PAD_BOTTOM: f32 = 10.0;
 /// Between the bar and what floats above it.
 pub const FLOAT_GAP: f32 = 8.0;
+/// The name of an app above its key.
+pub const TIP_H: f32 = 29.0;
+pub const TIP_SIDE: f32 = 11.0;
+pub const TIP_RADIUS: f32 = 9.0;
+pub const TIP_MOST: f32 = 400.0;
 pub const WHITE: Rgb = Rgb([255; 3]);
 pub const TEXT_SECONDARY: Rgb = Rgb([0xB9, 0xBB, 0xC1]);
 pub const TEXT_MUTED: Rgb = Rgb([0x9A, 0x9C, 0xA2]);
@@ -153,6 +158,7 @@ mod tests {
             assert_eq!(ours, hex(&t["color"][name]), "{name}");
         }
         near("ROW_RADIUS", ROW_RADIUS, &t["radius"]["row"]);
+        near("TIP_RADIUS", TIP_RADIUS, &t["radius"]["tooltip"]);
         for (choice, name) in
             [(SizeChoice::Compact, "compact"), (SizeChoice::Regular, "regular"), (SizeChoice::Large, "large")]
         {

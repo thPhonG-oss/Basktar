@@ -97,9 +97,29 @@ pub fn popup(l: &PopupLayout) -> Image {
     if l.attached {
         return standing(l.w, l.h, &l.body, l.joint, l.scale);
     }
-    let (w, h) = (l.body.w as f32 / 2.0, l.body.h as f32 / 2.0);
-    let body = RectF { cx: l.body.x as f32 + w, cy: l.body.y as f32 + h, hw: w, hh: h };
-    draw(l.w, l.h, |x, y| black(rounded(x, y, &body, BAR_RADIUS * l.scale), l.scale))
+    floating(l.w, l.h, &l.body, BAR_RADIUS, l.scale)
+}
+
+/// Black that touches nothing, with its hairline.
+fn floating(w: i32, h: i32, body: &RectI, radius: f32, scale: f32) -> Image {
+    let (hw, hh) = (body.w as f32 / 2.0, body.h as f32 / 2.0);
+    let shape = RectF { cx: body.x as f32 + hw, cy: body.y as f32 + hh, hw, hh };
+    draw(w, h, |x, y| black(rounded(x, y, &shape, radius * scale), scale))
+}
+
+/// The ground of a name, around a text of this size. Returns it with the place of the text inside.
+pub fn tip(text_w: i32, text_h: i32, scale: f32) -> (Image, i32, i32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let pad = (HAIRLINE * scale).ceil() as i32;
+    let body = RectI { x: pad, y: pad, w: text_w + 2 * px(TIP_SIDE), h: px(TIP_H) };
+    let image = floating(body.w + 2 * pad, body.h + 2 * pad, &body, TIP_RADIUS, scale);
+    (image, pad + px(TIP_SIDE), pad + (body.h - text_h) / 2)
+}
+
+/// A round dot.
+pub fn dot(size: i32, Rgb([r, g, b]): Rgb) -> Image {
+    let half = size as f32 / 2.0;
+    draw(size, size, |x, y| [f32::from(r), f32::from(g), f32::from(b), cover((x - half).hypot(y - half) - half)])
 }
 
 /// A plain shape in one colour, with superellipse corners.
@@ -331,6 +351,20 @@ mod tests {
         let i = popup(&PopupLayout::new(&bar, 0, &Menu::app(true, 1, false), LIST_W));
         assert_eq!((i.at(i.w / 2, 0), i.at(i.w / 2, i.h - 1)), ([69; 4], [69; 4]));
         assert_eq!((i.at(0, 0), i.at(i.w - 1, i.h - 1)), (CLEAR, CLEAR));
+    }
+
+    #[test]
+    fn a_name_has_room_around_its_text() {
+        let (i, x, y) = tip(50, 16, 1.0);
+        assert_eq!((i.w, i.h, x, y), (50 + 22 + 2, 29 + 2, 12, 7));
+        assert_eq!((i.at(i.w / 2, i.h / 2), i.at(0, 0)), (BLACK, CLEAR));
+    }
+
+    #[test]
+    fn a_dot_is_round() {
+        let d = dot(70, WHITE);
+        // On the diagonal a circle ends 14.6 % of its size before the corner of its box.
+        assert!(d.at(9, 9)[3] == 0 && d.at(12, 12)[3] == 255);
     }
 
     #[test]

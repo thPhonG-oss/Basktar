@@ -21,7 +21,11 @@ use crate::{
     ui::{
         layout::{Layout, PopupLayout, RectI},
         raster,
-        scene::{Canvas, Scene, gfx::Gfx, popup::PopupScene},
+        scene::{
+            Canvas, Scene,
+            gfx::Gfx,
+            popup::{self as popup_scene, PopupScene},
+        },
         tokens::{self, Palette},
     },
 };
@@ -96,6 +100,11 @@ const SPACE_MS: u32 = 50;
 const TIMER_LAUNCH: usize = 4;
 const TIMER_ROW: usize = 5;
 const TIMER_SWEEP: usize = 6;
+const TIMER_NAME: usize = 7;
+/// How long the mouse rests on a key before its name appears.
+const NAME_MS: u32 = 400;
+/// After a name was showing, the next key shows its own at once, even across the gap between them.
+const NAME_AGAIN: Duration = Duration::from_millis(300);
 /// How long a clicked app may take to open before its light goes out.
 const LAUNCH_MS: u32 = 8000;
 /// Windows that come and go faster than this never change the row.
@@ -118,6 +127,18 @@ struct View {
     keys: Vec<Key>,
     /// More apps are open than fit.
     full: bool,
+}
+
+/// The name above a key. Its window and canvas are kept, since it comes and goes all the time.
+#[derive(Default)]
+struct Tip {
+    window: Option<HWND>,
+    canvas: Option<Canvas>,
+    /// The key whose name is showing.
+    on: Option<usize>,
+    /// The key under the mouse, while its name may show.
+    over: Option<usize>,
+    hidden: Option<Instant>,
 }
 
 /// An open menu or list of windows.
@@ -177,6 +198,7 @@ pub struct App {
     /// The window that covers the whole monitor. The bar stays out of its way.
     full_screen: Option<HWND>,
     pointer: Pointer,
+    tip: Tip,
     popup: Option<Popup>,
     /// Its window. Made when first needed.
     popup_window: Option<HWND>,
@@ -216,6 +238,7 @@ impl App {
                 .ok(),
             full_screen: None,
             pointer: Pointer::default(),
+            tip: Tip::default(),
             popup: None,
             popup_window: None,
             just_closed: None,
@@ -244,6 +267,7 @@ impl App {
             }
             Event::DisplayChanged => {
                 self.close_popup(false);
+                self.hide_name();
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
                     window::hide(self.bar);
                 }
@@ -293,6 +317,7 @@ impl App {
                     return ControlFlow::Break(Err(e));
                 }
             }
+            Event::Timer(TIMER_NAME) => self.show_name(),
             Event::Timer(TIMER_SWEEP) => {
                 if self.apps.sweep() {
                     self.redo_row();
@@ -379,6 +404,7 @@ impl App {
             self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, front, self.full_screen));
         if self.full_screen.is_some() {
             self.close_popup(false);
+            self.hide_name();
         }
         let change = if self.full_screen.is_some() || self.view.is_none() { window::hide } else { window::show };
         change(self.bar);
@@ -408,6 +434,8 @@ impl App {
             // The frame of a store app can show up before the app inside it is known.
             Notice::Named(id) if self.is_bare_frame(id) => windows::describe(id).is_some_and(|w| self.opened(w)),
             Notice::Named(_) => return,
+            // Windows hides a window that hangs, and shows a stand-in. The app is still there.
+            Notice::Gone(id) if windows::exists(id) && windows::is_hung(id) => return,
             Notice::Gone(id) => {
                 self.listed_window_gone(id);
                 self.apps.on(Change::Closed(id))
@@ -545,6 +573,60 @@ impl App {
         }
     }
 
+    /// Follows the mouse from key to key.
+    fn name_follows(&mut self, over: Option<usize>) {
+        if over == self.tip.over {
+            return;
+        }
+        self.tip.over = over;
+        let was_showing = self.tip.on.is_some() || self.tip.hidden.is_some_and(|at| at.elapsed() < NAME_AGAIN);
+        match over {
+            None => self.hide_name(),
+            Some(_) if was_showing => self.show_name(),
+            Some(_) => window::after(self.bar, TIMER_NAME, NAME_MS),
+        }
+    }
+
+    fn hide_name(&mut self) {
+        window::cancel(self.bar, TIMER_NAME);
+        if self.tip.on.take().is_some() {
+            self.tip.hidden = Some(Instant::now());
+            if let Some(w) = self.tip.window {
+                window::hide(w);
+            }
+        }
+    }
+
+    fn show_name(&mut self) {
+        let Some((v, key)) = self.view.as_ref().zip(self.tip.over).filter(|_| self.popup.is_none()) else { return };
+        let (Some(k), Some(place)) = (v.keys.get(key), v.layout.keys.get(key)) else { return };
+        let (name, layout, animate) = (self.name_of(k), &v.layout, v.style.animate && self.tip.on.is_none());
+        let shown = (|| {
+            let window = match self.tip.window {
+                Some(w) => w,
+                None => window::create_tip(window::instance()?)?,
+            };
+            self.tip.window = Some(window);
+            if self.tip.canvas.is_none() {
+                self.tip.canvas = Some(Canvas::new(&self.gfx, window)?);
+            }
+            let Some(canvas) = &self.tip.canvas else { return Ok(()) };
+            let (w, h) = popup_scene::tip(&self.gfx, canvas, &name, layout.scale, animate)?;
+            let (x, y) = window::origin(self.bar);
+            let screen = v.monitor.rect;
+            let left = (x + place.x + place.w / 2 - w / 2).clamp(screen.left, (screen.right - w).max(screen.left));
+            let gap = (tokens::FLOAT_GAP * layout.scale).round() as i32;
+            let at = RectI { x: left, y: y + layout.pad - gap - h + layout.pad, w, h };
+            window::put(window, at, &[RectI { x: 0, y: 0, w, h }])?;
+            window::show(window);
+            Ok::<(), ::windows::core::Error>(())
+        })();
+        match shown {
+            Ok(()) => self.tip.on = Some(key),
+            Err(e) => tracing::error!("the name was not shown: {e}"),
+        }
+    }
+
     /// The window the person works in. While a menu of ours has the focus, that is the one from before.
     fn front(&self) -> Option<WindowId> {
         let front = windows::front();
@@ -563,15 +645,24 @@ impl App {
     /// Opens the menu of a key, or the list of its windows.
     fn open_popup(&mut self, of: Key, list: bool) {
         self.close_popup(false);
+        self.hide_name();
         let windows = self.apps.windows_of(of.id);
+        let mut hung = false;
         let menu = if list {
             let rows = windows.into_iter().map(|(id, state)| (id, windows::title(id), state)).collect();
             Menu::list(&self.name_of(&of), rows)
         } else {
-            let hung = windows.iter().any(|(w, _)| windows::is_hung(*w));
+            hung = windows.iter().any(|(w, _)| windows::is_hung(*w));
             Menu::app(self.apps.is_pinned(of.id), windows.len(), hung)
         };
-        tracing::debug!("{} of {}", if list { "windows" } else { "menu" }, of.pin.path);
+        let what = if list {
+            "windows"
+        } else if hung {
+            "hung menu"
+        } else {
+            "menu"
+        };
+        tracing::debug!("{what} of {}", of.pin.path);
         let back = self.front();
         if let Err(e) = self.try_open(of, list, menu, back) {
             tracing::error!("the menu did not open: {e}");
@@ -753,6 +844,12 @@ impl App {
             at,
         );
         self.show_looks();
+        match kind {
+            Mouse::Move => self.name_follows(key),
+            Mouse::Leave => self.name_follows(None),
+            // It has done its work once the person presses. It comes back on the next key.
+            _ => self.hide_name(),
+        }
         // While the row is about to change, the model is ahead of what the person sees. Go by what they see.
         let Some(key) = clicked.and_then(|k| self.view.as_ref()?.keys.get(k)).cloned() else { return };
         // What a click does depends on what is open and in front, so make sure of both.
@@ -837,6 +934,8 @@ impl App {
     fn start_over(&mut self, e: ::windows::core::Error) -> Result<()> {
         tracing::error!("drawing failed, starting over: {e}");
         self.close_popup(true);
+        self.hide_name();
+        self.tip.canvas = None;
         self.view = None;
         self.canvas = None;
         self.gfx = Gfx::new()?;
@@ -881,6 +980,8 @@ impl App {
         if !same {
             let monitor = v.monitor.clone();
             self.close_popup(true);
+            self.hide_name();
+            self.tip.over = None;
             self.pointer = Pointer::default();
             self.compose(monitor)?;
             self.place();

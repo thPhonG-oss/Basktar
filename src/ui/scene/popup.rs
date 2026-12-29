@@ -18,6 +18,7 @@ use windows_numerics::Vector2;
 const RISE_MS: u64 = 300;
 const FADE_MS: u64 = 160;
 const REDUCED_MS: u64 = 80;
+const TIP_MS: u64 = 120;
 
 pub struct PopupScene {
     rows: Vec<RectI>,
@@ -85,7 +86,7 @@ impl PopupScene {
                 }
                 Row::Window { title, state, .. } => {
                     if *state == WindowState::Front {
-                        let dot = raster::plate(px(7.0), px(7.0), 3.5 * l.scale, p.glow);
+                        let dot = raster::dot(px(7.0), p.glow);
                         all.InsertAtTop(&show(&dot, r.x + px(12.0), middle(dot.h))?)?;
                     }
                     let away = *state == WindowState::Minimized;
@@ -136,6 +137,25 @@ impl PopupScene {
         }
         Ok(())
     }
+}
+
+/// Draws the name of an app. Returns the size its window needs.
+pub fn tip(g: &Gfx, canvas: &Canvas, name: &str, scale: f32, animate: bool) -> Result<(i32, i32)> {
+    let most = Some((TIP_MOST * scale) as i32);
+    let t = g.text(name, TextStyle { size: 13.0 * scale, weight: 500.0, tracking: 0.0, color: WHITE, most })?;
+    let (ground, x, y) = raster::tip(t.w, t.h, scale);
+    let root = g.compositor.CreateContainerVisual()?;
+    root.SetSize(Vector2 { x: ground.w as f32, y: ground.h as f32 })?;
+    root.Children()?.InsertAtTop(&g.sprite(&g.image(&ground)?, ground.w, ground.h)?)?;
+    let text = g.sprite(&t.brush, t.w, t.h)?;
+    text.SetOffset(at(x, y))?;
+    root.Children()?.InsertAtTop(&text)?;
+    if animate {
+        root.SetOpacity(0.0)?;
+        fade(g, &root, 1.0, TIP_MS, true)?;
+    }
+    canvas.0.SetRoot(&root)?;
+    Ok((ground.w, ground.h))
 }
 
 /// Rises out of the bar behind a clip that opens upwards. Without motion, or when it floats, it only fades in.

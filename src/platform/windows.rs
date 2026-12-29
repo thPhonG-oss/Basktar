@@ -112,7 +112,8 @@ pub fn snapshot() -> Vec<Window> {
 }
 
 fn is_switchable(h: HWND) -> bool {
-    if !is_visible_root(h) || is_cloaked(h) {
+    // "Ghost" is what Windows shows in place of a window that hangs.
+    if !is_visible_root(h) || is_cloaked(h) || class_of(h) == "Ghost" {
         return false;
     }
     // SAFETY: plain queries; a stale handle only makes them fail.
