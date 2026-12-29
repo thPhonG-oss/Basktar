@@ -3,6 +3,7 @@ mod app;
 #[allow(dead_code)] // until task 9 saves the first answer
 mod config;
 mod home;
+mod model;
 mod platform;
 #[allow(dead_code)] // until task 5 draws the bar
 mod ui;

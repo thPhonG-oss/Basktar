@@ -3,12 +3,12 @@ use windows::{
     Win32::{
         Foundation::*,
         System::{Registry::*, SystemInformation::*, Threading::*},
+        UI::WindowsAndMessaging::*,
     },
     core::*,
 };
 
 /// Whether Windows itself (taskbar, Start) is set to light.
-#[allow(dead_code)] // until task 7 picks the light
 pub fn windows_is_light() -> bool {
     let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
     let (mut value, mut size) = (0u32, 4u32);
@@ -18,6 +18,15 @@ pub fn windows_is_light() -> bool {
         RegGetValueW(HKEY_CURRENT_USER, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, out, Some(&mut size))
     };
     r.is_ok() && value != 0
+}
+
+/// Whether the person wants things to move. A Windows accessibility setting.
+pub fn animations_on() -> bool {
+    let mut on = BOOL::from(true);
+    // SAFETY: the out parameter is a BOOL, as this setting requires.
+    let asked =
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut on).cast()), Default::default()) };
+    asked.is_err() || on.as_bool()
 }
 
 /// Milliseconds since this process was created. That is what a person waits for.

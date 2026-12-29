@@ -2,11 +2,12 @@
 use crate::{
     config::{self, Config},
     home::Home,
+    model::pointer::{Input, Pointer},
     platform::{
-        icons,
+        icons, launch,
         monitor::{self, Monitor},
         status,
-        window::{self, Sender},
+        window::{self, Mouse, Sender},
     },
     ui::{
         layout::Layout,
@@ -24,6 +25,17 @@ pub enum Event {
     Quit,
     DisplayChanged,
     Timer(usize),
+    /// Position inside the bar's window, and the time of the message.
+    Mouse {
+        kind: Mouse,
+        x: i32,
+        y: i32,
+        at: u32,
+    },
+    Launched {
+        key: usize,
+        error: Option<String>,
+    },
     /// Premultiplied BGRA, or why there is none.
     Icon {
         generation: u32,
@@ -33,13 +45,16 @@ pub enum Event {
 }
 
 const TIMER_SETTLE: usize = 1;
+/// Plus the key. One timer for each light.
+const TIMER_LIGHT: usize = 1000;
+/// How long a clicked app may take to open before its light goes out.
+const LAUNCH_MS: u32 = 8000;
 /// Displays arrive one message at a time. Wait until they stop.
 const SETTLE_MS: u32 = 300;
 
 /// The bar as it is drawn now, and what it was drawn for.
 struct View {
     monitor: Monitor,
-    #[allow(dead_code)] // until task 7 looks up keys
     layout: Layout,
     scene: Scene,
     /// Which keys show an icon or its stand-in.
@@ -51,6 +66,7 @@ pub struct App {
     bar: HWND,
     gfx: Gfx,
     view: Option<View>,
+    pointer: Pointer,
     /// Goes up with every rebuild, so that late icons of an older size are recognised.
     generation: u32,
     icon_cache: PathBuf,
@@ -67,6 +83,7 @@ impl App {
             bar,
             gfx: Gfx::new()?,
             view: None,
+            pointer: Pointer::default(),
             generation: 0,
             icon_cache: home.data.join("icons"),
         };
@@ -82,12 +99,25 @@ impl App {
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
                     window::hide(self.bar);
                 }
+                self.pointer.on(Input::Cancel, 0);
+                self.show_looks();
                 window::after(self.bar, TIMER_SETTLE, SETTLE_MS);
             }
             Event::Timer(TIMER_SETTLE) => {
                 if let Err(e) = self.settle() {
                     return ControlFlow::Break(Err(e));
                 }
+            }
+            Event::Timer(id) if id >= TIMER_LIGHT => {
+                let key = id - TIMER_LIGHT;
+                self.draw(|s, g| s.set_light(g, key, false));
+            }
+            Event::Mouse { kind, x, y, at } => self.mouse(kind, x, y, at),
+            Event::Launched { key, error: None } => self.draw(|s, _| s.set_dimmed(key, false)),
+            Event::Launched { key, error: Some(e) } => {
+                let pin = &self.config.pinned[key];
+                tracing::warn!("{} did not launch ({}): {e}", pin.name, pin.path);
+                self.draw(|s, g| s.set_light(g, key, false).and_then(|()| s.set_dimmed(key, true)));
             }
             Event::Icon { generation, key, result } if generation == self.generation => {
                 if let Err(e) = self.dress(key, result) {
@@ -98,6 +128,45 @@ impl App {
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
+    }
+
+    fn mouse(&mut self, kind: Mouse, x: i32, y: i32, at: u32) {
+        let Some(v) = &self.view else { return };
+        let key = v.layout.key_at(x, y);
+        let clicked = self.pointer.on(
+            match kind {
+                Mouse::Move => Input::Move(key),
+                Mouse::Leave => Input::Leave,
+                Mouse::Down => Input::Down(key),
+                Mouse::Up => Input::Up(key),
+                Mouse::Cancel => Input::Cancel,
+            },
+            at,
+        );
+        self.show_looks();
+        if let Some(key) = clicked {
+            self.draw(|s, g| s.set_light(g, key, true));
+            window::after(self.bar, TIMER_LIGHT + key, LAUNCH_MS);
+            launch::start(key, self.config.pinned[key].path.clone(), Sender::new(self.bar));
+        }
+    }
+
+    fn show_looks(&mut self) {
+        let Some(v) = &mut self.view else { return };
+        for key in 0..v.layout.keys.len() {
+            if let Err(e) = v.scene.set_look(&self.gfx, key, self.pointer.look(key)) {
+                tracing::error!("key {key} not drawn: {e}");
+            }
+        }
+    }
+
+    /// Changes something small on screen. A failure is logged; the next rebuild puts it right.
+    fn draw(&mut self, change: impl FnOnce(&mut Scene, &Gfx) -> Result<()>) {
+        if let Some(v) = &mut self.view
+            && let Err(e) = change(&mut v.scene, &self.gfx)
+        {
+            tracing::error!("not drawn: {e}");
+        }
     }
 
     fn dress(&mut self, key: usize, icon: std::result::Result<Vec<u8>, String>) -> Result<()> {
@@ -164,7 +233,8 @@ impl App {
             tracing::warn!("{left_out} pinned apps do not fit on this monitor");
         }
         let shape = raster::bar(&layout);
-        let scene = Scene::new(&self.gfx, self.bar, &layout, &shape)?;
+        let palette = tokens::palette(self.config.scene, status::windows_is_light());
+        let scene = Scene::new(&self.gfx, self.bar, &layout, &shape, &palette, status::animations_on())?;
         window::place(self.bar, layout.w, layout.h, &raster::region(&shape), &monitor.rect, monitor.rect.bottom)?;
         window::show(self.bar);
         self.generation += 1;

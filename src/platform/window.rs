@@ -9,7 +9,7 @@ use windows::{
         Foundation::*,
         Graphics::{Dwm::DwmFlush, Gdi::*},
         System::{LibraryLoader::GetModuleHandleW, Threading::*},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
+        UI::{Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -43,6 +43,24 @@ impl Sender {
     }
 }
 
+/// What the mouse did, before anyone knows which key it is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mouse {
+    Move,
+    Leave,
+    Down,
+    Up,
+    Cancel,
+}
+
+fn send_mouse(h: HWND, kind: Mouse, l: LPARAM) {
+    // The position is two signed 16-bit numbers: a captured mouse can be left of or above the window.
+    let (x, y) = (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
+    // SAFETY: no preconditions.
+    let at = unsafe { GetMessageTime() } as u32;
+    Sender::new(h).send(Event::Mouse { kind, x, y, at });
+}
+
 /// Takes the event out of a message, if it carries one of ours.
 fn event_in(message: u32, w: WPARAM, l: LPARAM) -> Option<Event> {
     // SAFETY: the mark shows that `Sender::send` made this message, and each message is taken once.
@@ -58,6 +76,33 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         WM_CLOSE => Sender::new(h).send(Event::Quit),
         WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),
+        WM_MOUSEMOVE => {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: h,
+                dwHoverTime: 0,
+            };
+            // SAFETY: our own window. Asking again while already tracking changes nothing.
+            if let Err(e) = unsafe { TrackMouseEvent(&mut track) } {
+                tracing::warn!("mouse tracking: {e}");
+            }
+            send_mouse(h, Mouse::Move, l);
+        }
+        WM_MOUSELEAVE => send_mouse(h, Mouse::Leave, LPARAM(0)),
+        WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
+            // SAFETY: our own window. Capture delivers the release even outside the bar.
+            unsafe { SetCapture(h) };
+            send_mouse(h, Mouse::Down, l);
+        }
+        WM_LBUTTONUP | WM_MBUTTONUP => {
+            send_mouse(h, Mouse::Up, l);
+            // SAFETY: gives back what the press took.
+            if let Err(e) = unsafe { ReleaseCapture() } {
+                tracing::warn!("mouse capture: {e}");
+            }
+        }
+        WM_CAPTURECHANGED => send_mouse(h, Mouse::Cancel, LPARAM(0)),
         WM_TIMER => {
             // Every timer is one-shot. SAFETY: our own window and timer.
             if let Err(e) = unsafe { KillTimer(Some(h), w.0) } {

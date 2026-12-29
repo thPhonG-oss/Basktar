@@ -29,7 +29,7 @@ Exit criteria:
 
 ## Phase 2: functional taskbar
 
-1. First, a check that a bar that never activates may activate other windows, and drawings for the app menu, window list and tooltip.
+1. First, a check that a bar that never activates may activate other windows, including an app that was started with a double click, and drawings for the app menu, window list and tooltip.
 2. Window tracking and grouping, tested on the pure model.
 3. Running and active states, then activate, minimize and restore.
 4. Tooltips, context menu, keyboard access and screen reader support.

@@ -85,6 +85,8 @@ First match wins:
 
 Windows restricts which process may change the foreground window. A process that received the last input event is one of the allowed cases ([documented](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)), and a click on the bar should qualify. **Untested** for a window that itself never activates; this is the first thing Phase 2 checks.
 
+Measured in Phase 1: an app started by one click comes to the front. After a double click it opens behind the current app (2 of 2 times). Windows compares the app's start with the last click, and the second click is newer. `AllowSetForegroundWindow` succeeds but does not help, because it only covers apps that ask to come forward. The fix is to bring the new window forward ourselves once window tracking exists.
+
 ## Bar window
 
 `WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, `WS_EX_TOPMOST` and `WS_EX_NOREDIRECTIONBITMAP`. The last one skips the normal window bitmap, so only composition draws.
