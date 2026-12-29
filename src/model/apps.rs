@@ -1,5 +1,5 @@
 //! Which apps are on the bar, which of their windows are open, and what a click on a key means.
-use crate::config::Pin;
+use crate::{config::Pin, model::menu::WindowState};
 use std::collections::HashSet;
 
 /// Another app's window. Only a number: the window may be gone at any moment.
@@ -197,6 +197,29 @@ impl Apps {
         let before = self.list.len();
         self.list.retain(|a| !a.is_empty());
         self.list.len() < before
+    }
+
+    /// Pins or unpins an app. Returns the pinned apps in their new order.
+    pub fn pin(&mut self, id: KeyId, on: bool) -> Vec<Pin> {
+        if let Some(i) = self.position(id) {
+            let mut app = self.list.remove(i);
+            app.pinned = on;
+            // Behind the last pin, either way: as the newest pin, or as the nearest of the others.
+            let to = self.list.iter().take_while(|a| a.pinned).count();
+            self.list.insert(to, app);
+        }
+        self.list.iter().filter(|a| a.pinned).map(|a| a.key.pin.clone()).collect()
+    }
+
+    /// The windows of one app, last used first.
+    pub fn windows_of(&self, id: KeyId) -> Vec<(WindowId, WindowState)> {
+        let Some(a) = self.list.iter().find(|a| a.key.id == id) else { return vec![] };
+        let state = |w: &WindowId| match (self.minimized.contains(w), self.front == Some(*w)) {
+            (true, _) => WindowState::Minimized,
+            (_, true) => WindowState::Front,
+            _ => WindowState::Open,
+        };
+        a.windows.iter().map(|w| (*w, state(w))).collect()
     }
 
     /// Every window on a key.
@@ -455,6 +478,43 @@ mod tests {
         open(&mut a, 1, &[TERMINAL, r"C:\host.exe"]);
         assert!(a.sweep());
         assert_eq!((names(&a), a.light(3)), (PINNED.map(String::from).to_vec(), Light::Running));
+    }
+
+    #[test]
+    fn pinning_puts_a_key_after_the_other_pins() {
+        let mut a = bar();
+        open(&mut a, 1, &[r"C:\x.exe"]);
+        open(&mut a, 2, &[r"C:\y.exe"]);
+        let y = a.keys().nth(5).unwrap().id;
+        assert_eq!(a.pin(y, true).iter().map(|p| p.name.as_str()).collect::<Vec<_>>()[3..], ["Terminal", "App 2"]);
+        assert_eq!((names(&a)[4..].to_vec(), a.position(y)), (vec!["App 2".to_string(), "App 1".into()], Some(4)));
+        a.on(Change::Closed(WindowId(2)));
+        assert!(!a.sweep(), "a pinned key stays");
+    }
+
+    #[test]
+    fn unpinning_moves_a_running_app_behind_the_pins_and_drops_a_closed_one() {
+        let mut a = bar();
+        open(&mut a, 1, &[EXPLORER]);
+        let (files, firefox) = (a.keys().next().unwrap().id, a.keys().nth(1).unwrap().id);
+        assert_eq!(a.pin(files, false).len(), 3);
+        assert_eq!((names(&a).last().unwrap().as_str(), a.light(3)), ("File Explorer", Light::Running));
+        a.pin(firefox, false);
+        assert!(a.sweep());
+        assert_eq!(names(&a), ["Edge", "Terminal", "File Explorer"]);
+    }
+
+    #[test]
+    fn windows_of_a_key_come_last_used_first() {
+        let mut a = bar();
+        for id in 1..=3 {
+            open(&mut a, id, &[EXPLORER]);
+        }
+        front(&mut a, 2);
+        a.on(Change::Minimized(WindowId(3), true));
+        let id = a.keys().next().unwrap().id;
+        use crate::model::menu::WindowState::*;
+        assert_eq!(a.windows_of(id), [(WindowId(2), Front), (WindowId(1), Open), (WindowId(3), Minimized)]);
     }
 
     #[test]

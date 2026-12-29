@@ -7,10 +7,10 @@ use crate::{
     ui::{
         layout::{Layout, RectI},
         raster::{self, Image},
-        tokens::Palette,
+        tokens::{Palette, WHITE},
     },
 };
-use gfx::Gfx;
+use gfx::{Gfx, TextStyle};
 use windows::{
     UI::Composition::{Desktop::DesktopWindowTarget, *},
     Win32::{
@@ -129,7 +129,7 @@ impl Scene {
 
     /// Left aligned.
     pub fn set_clock(&mut self, g: &Gfx, text: &str) -> Result<()> {
-        let t = g.text(text, SIDE_TEXT * self.scale, 600.0, SIDE_TRACKING)?;
+        let t = g.text(text, side_text(self.scale))?;
         let group = g.compositor.CreateContainerVisual()?;
         let v = g.sprite(&t.brush, t.w, t.h)?;
         v.SetOffset(at(0, (self.clock.at.h - t.h) / 2))?;
@@ -140,7 +140,7 @@ impl Scene {
     /// Right aligned: the glyph, then the number. Nothing without a battery.
     pub fn set_battery(&mut self, g: &Gfx, percent: Option<u8>) -> Result<()> {
         let Some(percent) = percent else { return self.battery.replace(&self.children, None) };
-        let t = g.text(&format!("{percent}%"), SIDE_TEXT * self.scale, 600.0, SIDE_TRACKING)?;
+        let t = g.text(&format!("{percent}%"), side_text(self.scale))?;
         let glyph = raster::battery(self.scale, percent);
         let group = g.compositor.CreateContainerVisual()?;
         let (w, h) = (self.battery.at.w, self.battery.at.h);
@@ -166,7 +166,7 @@ impl Scene {
     /// An app that cannot be found shows the first letter of its name, dimmed.
     pub fn set_missing(&mut self, g: &Gfx, key: usize, name: &str) -> Result<()> {
         let letter = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-        let t = g.text(&letter, 14.0 * self.scale, 600.0, 0.0)?;
+        let t = g.text(&letter, side_text(self.scale))?;
         let k = &mut self.keys[key];
         let v = g.sprite(&t.brush, t.w, t.h)?;
         v.SetOffset(at(k.icon_at.x + (k.icon_at.w - t.w) / 2, k.icon_at.y + (k.icon_at.h - t.h) / 2))?;
@@ -269,8 +269,9 @@ fn fade(g: &Gfx, v: &SpriteVisual, to: f32, ms: u64, animate: bool) -> Result<()
 }
 
 /// Type style `body` at the weight of the clock.
-const SIDE_TEXT: f32 = 14.0;
-const SIDE_TRACKING: f32 = -0.006;
+fn side_text(scale: f32) -> TextStyle {
+    TextStyle { size: 14.0 * scale, weight: 600.0, tracking: -0.006, color: WHITE, most: None }
+}
 
 impl Side {
     fn replace(&mut self, children: &VisualCollection, new: Option<ContainerVisual>) -> Result<()> {

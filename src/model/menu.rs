@@ -1,4 +1,157 @@
 //! What a menu holds, and what keys and the mouse do in it.
+use crate::model::apps::WindowId;
+
+/// Longer lists scroll.
+const MOST_ROWS: usize = 10;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Glyph {
+    Plus,
+    Pin,
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    NewWindow,
+    Pin,
+    Unpin,
+    CloseAll,
+    /// Ends the program. Only offered while Windows says that it hangs.
+    ForceClose,
+    Show(WindowId),
+    CloseOne(WindowId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WindowState {
+    Front,
+    Open,
+    Minimized,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Item { text: String, glyph: Glyph, command: Command, warning: bool },
+    Window { title: String, id: WindowId, state: WindowState },
+    Line,
+    Note(String),
+}
+
+impl Row {
+    fn command(&self) -> Option<Command> {
+        match self {
+            Row::Item { command, .. } => Some(*command),
+            Row::Window { id, .. } => Some(Command::Show(*id)),
+            Row::Line | Row::Note(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    Up,
+    Down,
+    Home,
+    End,
+    Enter,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    pub rows: Vec<Row>,
+    /// The row under the mouse, or chosen with the keyboard.
+    pub over: Option<usize>,
+    /// The first row in view.
+    pub first: usize,
+}
+
+impl Menu {
+    pub fn app(pinned: bool, windows: usize, hung: bool) -> Self {
+        let item = |text: &str, glyph, command| Row::Item { text: text.into(), glyph, command, warning: false };
+        let pin = match pinned {
+            true => item("Unpin from the bar", Glyph::Pin, Command::Unpin),
+            false => item("Pin to the bar", Glyph::Pin, Command::Pin),
+        };
+        let rows = match (hung, windows) {
+            (true, _) => {
+                let end = "Force close".into();
+                let end = Row::Item { text: end, glyph: Glyph::Close, command: Command::ForceClose, warning: true };
+                vec![Row::Note("Not responding".into()), pin, Row::Line, end]
+            }
+            (_, 0) => vec![item("Open", Glyph::Plus, Command::NewWindow), pin],
+            (_, n) => {
+                let close = if n == 1 { "Close window".into() } else { format!("Close all {n} windows") };
+                let new = item("New window", Glyph::Plus, Command::NewWindow);
+                vec![new, pin, Row::Line, item(&close, Glyph::Close, Command::CloseAll)]
+            }
+        };
+        Self { rows, over: None, first: 0 }
+    }
+
+    /// The windows of one app, in the order given.
+    pub fn list(app: &str, windows: Vec<(WindowId, String, WindowState)>) -> Self {
+        let row = |(id, title, state): (WindowId, String, WindowState)| {
+            let title = if title.trim().is_empty() { app.to_owned() } else { title };
+            Row::Window { title, id, state }
+        };
+        Self { rows: windows.into_iter().map(row).collect(), over: None, first: 0 }
+    }
+
+    /// How many rows are in view.
+    pub fn shown(&self) -> usize {
+        self.rows.len().min(MOST_ROWS)
+    }
+
+    pub fn key(&mut self, key: Key) -> Option<Command> {
+        let can: Vec<usize> = (0..self.rows.len()).filter(|i| self.rows[*i].command().is_some()).collect();
+        let at = self.over.and_then(|o| can.iter().position(|i| *i == o));
+        let to = match (key, at) {
+            (Key::Enter, _) => return self.rows[self.over?].command(),
+            (Key::Delete, _) => match self.rows[self.over?] {
+                Row::Window { id, .. } => return Some(Command::CloseOne(id)),
+                _ => return None,
+            },
+            (Key::Home, _) | (Key::Down, None) => 0,
+            (Key::End, _) | (Key::Up, None | Some(0)) => can.len().checked_sub(1)?,
+            (Key::Down, Some(at)) => (at + 1) % can.len(),
+            (Key::Up, Some(at)) => at - 1,
+        };
+        let row = *can.get(to)?;
+        self.over = Some(row);
+        self.first = self.first.clamp((row + 1).saturating_sub(MOST_ROWS), row);
+        None
+    }
+
+    /// The mouse is on this row, or on none. Returns whether that changes anything.
+    pub fn point(&mut self, row: Option<usize>) -> bool {
+        let row = row.filter(|r| self.rows.get(*r).is_some_and(|r| r.command().is_some()));
+        std::mem::replace(&mut self.over, row) != row
+    }
+
+    pub fn scroll(&mut self, rows: i32) {
+        let last = (self.rows.len() - self.shown()) as i32;
+        self.first = (self.first as i32).saturating_add(rows).clamp(0, last) as usize;
+    }
+
+    /// A window has closed. Returns whether it was listed.
+    pub fn gone(&mut self, window: WindowId) -> bool {
+        let Some(row) = self.rows.iter().position(|r| matches!(r, Row::Window { id, .. } if *id == window)) else {
+            return false;
+        };
+        self.rows.remove(row);
+        // Never let the mark slide onto a neighbour, or Enter would act on the wrong window.
+        self.over = match self.over {
+            Some(o) if o == row => None,
+            Some(o) if o > row => Some(o - 1),
+            other => other,
+        };
+        self.scroll(0);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
