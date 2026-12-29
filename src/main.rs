@@ -1,0 +1,41 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+mod app;
+mod home;
+mod platform;
+
+use platform::window;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    // Without a folder or a log there is nowhere to report to, so only the exit code tells.
+    let Ok(home) = home::Home::find() else { return ExitCode::from(2) };
+    if home::start_log(&home).is_err() {
+        return ExitCode::from(2);
+    }
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!("stopped by an error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> windows::core::Result<()> {
+    if std::env::args().any(|a| a == "--quit") {
+        if !window::ask_to_quit()? {
+            tracing::info!("nothing to quit");
+        }
+        return Ok(());
+    }
+    window::use_physical_pixels()?;
+    let Some(_single) = window::Single::claim()? else {
+        tracing::info!("already running");
+        return Ok(());
+    };
+    let _bar = window::create_bar(window::instance()?)?;
+    tracing::info!("started, version {}", env!("CARGO_PKG_VERSION"));
+    window::run(&mut app::App {});
+    tracing::info!("stopped");
+    Ok(())
+}

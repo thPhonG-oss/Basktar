@@ -1,0 +1,139 @@
+//! Window classes, the window procedure and the message loop.
+use crate::app::{App, Event};
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{LibraryLoader::GetModuleHandleW, Threading::*},
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+const BAR_CLASS: PCWSTR = w!("FrameBar");
+const WM_EVENT: u32 = WM_APP + 1;
+
+/// Marks a `WM_EVENT` as ours. Any program may post any message to any window, and this one carries a pointer.
+static MARK: u8 = 0;
+fn mark() -> LPARAM {
+    LPARAM(&raw const MARK as isize)
+}
+
+/// Posts events to the UI thread. `Copy + Send`, so worker threads can hold one.
+#[derive(Clone, Copy, Debug)]
+pub struct Sender(isize);
+
+impl Sender {
+    pub fn new(window: HWND) -> Self {
+        Self(window.0 as isize)
+    }
+
+    pub fn send(self, e: Event) {
+        let raw = Box::into_raw(Box::new(e));
+        // SAFETY: ownership of the box travels with the message; if it was not posted, take it back.
+        unsafe {
+            if let Err(err) = PostMessageW(Some(HWND(self.0 as _)), WM_EVENT, WPARAM(raw as usize), mark()) {
+                tracing::warn!("event not delivered: {err}, {:?}", Box::from_raw(raw));
+            }
+        }
+    }
+}
+
+/// Takes the event out of a message, if it carries one of ours.
+fn event_in(message: u32, w: WPARAM, l: LPARAM) -> Option<Event> {
+    // SAFETY: the mark shows that `Sender::send` made this message, and each message is taken once.
+    (message == WM_EVENT && l == mark()).then(|| unsafe { *Box::from_raw(w.0 as *mut Event) })
+}
+
+extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(e) = event_in(m, w, l) {
+        // Only a modal loop dispatches these. We run none while the bar exists.
+        tracing::warn!("event lost in a modal loop: {e:?}");
+        return LRESULT(0);
+    }
+    match m {
+        WM_CLOSE => Sender::new(h).send(Event::Quit),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+        // SAFETY: forwards exactly what Windows passed in.
+        _ => return unsafe { DefWindowProcW(h, m, w, l) },
+    }
+    LRESULT(0)
+}
+
+pub fn instance() -> Result<HINSTANCE> {
+    // SAFETY: a null name asks for this executable's own handle.
+    Ok(unsafe { GetModuleHandleW(None)? }.into())
+}
+
+/// Before any window exists: sizes and positions are physical pixels on every monitor.
+pub fn use_physical_pixels() -> Result<()> {
+    // SAFETY: no preconditions.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+}
+
+pub fn create_bar(inst: HINSTANCE) -> Result<HWND> {
+    // SAFETY: the class outlives the window because both last as long as the process.
+    unsafe {
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(bar_proc),
+            hInstance: inst,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: BAR_CLASS,
+            ..Default::default()
+        });
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        CreateWindowExW(style, BAR_CLASS, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+    }
+}
+
+pub fn run(app: &mut App) {
+    let mut m = MSG::default();
+    // SAFETY: a plain message loop; our own messages are taken out before they reach a window procedure.
+    while unsafe { GetMessageW(&mut m, None, 0, 0) }.0 > 0 {
+        match event_in(m.message, m.wParam, m.lParam) {
+            Some(e) => {
+                if app.handle(e).is_break() {
+                    return;
+                }
+            }
+            None => unsafe {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            },
+        }
+    }
+}
+
+/// Asks a running Frame to quit. False if none is running.
+pub fn ask_to_quit() -> Result<bool> {
+    // SAFETY: a stale handle only makes the post fail.
+    unsafe {
+        match FindWindowW(BAR_CLASS, None) {
+            Ok(h) => PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).map(|()| true),
+            Err(_) => Ok(false),
+        }
+    }
+}
+
+/// Held for as long as Frame runs, so that a second copy can tell.
+pub struct Single(HANDLE);
+
+impl Single {
+    pub fn claim() -> Result<Option<Self>> {
+        // SAFETY: the handle is owned by `Single`. The last error is read right after the call.
+        unsafe {
+            let h = CreateMutexW(None, false, w!("Local\\Frame.Single"))?;
+            let taken = GetLastError() == ERROR_ALREADY_EXISTS;
+            let me = Self(h);
+            Ok((!taken).then_some(me))
+        }
+    }
+}
+
+impl Drop for Single {
+    fn drop(&mut self) {
+        // SAFETY: we own this handle and close it once.
+        if let Err(e) = unsafe { CloseHandle(self.0) } {
+            tracing::warn!("mutex: {e}");
+        }
+    }
+}
