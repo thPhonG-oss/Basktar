@@ -41,6 +41,7 @@ public static class W {
   [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
   public static void Suspend(int p) { var h = OpenProcess(0x800, false, p); NtSuspendProcess(h); CloseHandle(h); }
   public static void Resume(int p) { var h = OpenProcess(0x800, false, p); NtResumeProcess(h); CloseHandle(h); }
+  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
   static A a() { var x = new A(); x.cb = (uint)Marshal.SizeOf(typeof(A)); return x; }
   static P pt(int x, int y) { P p; p.x = x; p.y = y; return p; }
   public static R Rect(IntPtr h) { R r; GetWindowRect(h, out r); return r; }
@@ -51,6 +52,8 @@ public static class W {
   public static void Go(int x, int y) { SetCursorPos(x, y); mouse_event(1, 1, 0, 0, UIntPtr.Zero); mouse_event(1, -1, 0, 0, UIntPtr.Zero); }
   public static void Down() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  public static void RightDown() { mouse_event(8, 0, 0, 0, UIntPtr.Zero); }
+  public static void RightUp() { mouse_event(16, 0, 0, 0, UIntPtr.Zero); }
   public static int TaskbarState() { var x = a(); return (int)SHAppBarMessage(4, ref x); }
   public static void SetTaskbarState(int s) { var x = a(); x.h = FindWindowW("Shell_TrayWnd", null); x.l = (IntPtr)s; SHAppBarMessage(10, ref x); }
 }

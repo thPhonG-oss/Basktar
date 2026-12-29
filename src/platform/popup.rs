@@ -1,0 +1,98 @@
+//! The window for menus and lists. Unlike the bar it takes the focus, as every menu does, so a click anywhere else or
+//! Esc closes it and nothing has to watch the whole desktop for that.
+use crate::{app::Event, model::menu::Key, platform::window::Sender, ui::layout::RectI};
+use windows::{
+    Win32::{
+        Foundation::*,
+        UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+/// What the person did in the menu. Positions are inside its window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Input {
+    Move(i32, i32),
+    Leave,
+    Down(i32, i32),
+    Up(i32, i32),
+    Key(Key),
+    /// Wheel movement, down is positive. A full notch is `NOTCH`; a touchpad sends less at a time.
+    Wheel(i32),
+    /// Esc, or something else that asks it to close.
+    Close,
+    /// Another window has the focus now.
+    Lost,
+}
+
+pub const NOTCH: i32 = WHEEL_DELTA as i32;
+
+const CLASS: PCWSTR = w!("FramePopup");
+
+extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let at = || (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
+    let input = match m {
+        WM_MOUSEMOVE => {
+            crate::platform::window::track_leave(h);
+            let (x, y) = at();
+            Input::Move(x, y)
+        }
+        WM_MOUSELEAVE => Input::Leave,
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let (x, y) = at();
+            Input::Down(x, y)
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let (x, y) = at();
+            Input::Up(x, y)
+        }
+        WM_MOUSEWHEEL => Input::Wheel(-i32::from((w.0 >> 16) as i16)),
+        WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
+            VK_UP => Input::Key(Key::Up),
+            VK_DOWN | VK_TAB => Input::Key(Key::Down),
+            VK_HOME => Input::Key(Key::Home),
+            VK_END => Input::Key(Key::End),
+            VK_RETURN | VK_SPACE => Input::Key(Key::Enter),
+            VK_DELETE => Input::Key(Key::Delete),
+            VK_ESCAPE => Input::Close,
+            _ => return LRESULT(0),
+        },
+        WM_CLOSE => Input::Close,
+        WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => Input::Lost,
+        // SAFETY: forwards exactly what Windows passed in.
+        _ => return unsafe { DefWindowProcW(h, m, w, l) },
+    };
+    // SAFETY: reads the number stored by `create`.
+    let listener = Sender::new(HWND(unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as _));
+    listener.send(Event::Popup(input));
+    LRESULT(0)
+}
+
+/// Hidden until `open`.
+pub fn create(inst: HINSTANCE, listener: HWND) -> Result<HWND> {
+    // SAFETY: the class lasts as long as the process. The listener's handle is stored as a plain number.
+    unsafe {
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(popup_proc),
+            hInstance: inst,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: CLASS,
+            ..Default::default()
+        });
+        let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
+        let h = CreateWindowExW(style, CLASS, w!("Frame menu"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
+        SetWindowLongPtrW(h, GWLP_USERDATA, listener.0 as isize);
+        Ok(h)
+    }
+}
+
+/// Shows it at this place on the screen and gives it the focus.
+pub fn open(h: HWND, at: RectI, region: &[RectI]) -> Result<()> {
+    crate::platform::window::put(h, at, region)?;
+    crate::platform::window::show(h);
+    // SAFETY: our own window. Allowed, because the click that opened it was ours.
+    if !unsafe { SetForegroundWindow(h) }.as_bool() {
+        tracing::info!("the menu did not get the focus");
+    }
+    Ok(())
+}

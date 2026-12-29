@@ -1,6 +1,6 @@
 //! The drawing device, and pictures handed to the compositor.
 use super::text::Type;
-use crate::ui::raster::Image;
+use crate::ui::{raster::Image, tokens::Rgb};
 use windows::{
     Graphics::{
         DirectX::{DirectXAlphaMode, DirectXPixelFormat},
@@ -44,6 +44,17 @@ pub struct Gfx {
     pub ease: CubicBezierEasingFunction,
     device: CompositionGraphicsDevice,
     text: Type,
+}
+
+/// How a line of text looks. Sizes are in physical pixels and are not rounded.
+#[derive(Clone, Copy, Debug)]
+pub struct TextStyle {
+    pub size: f32,
+    pub weight: f32,
+    pub tracking: f32,
+    pub color: Rgb,
+    /// Cut with an ellipsis beyond this width.
+    pub most: Option<i32>,
 }
 
 /// A line of text, drawn and measured.
@@ -130,17 +141,19 @@ impl Gfx {
         self.compositor.CreateSurfaceBrushWithSurface(&surface)
     }
 
-    /// One line of white text. `size` is in physical pixels and is not rounded.
-    pub fn text(&self, text: &str, size: f32, weight: f32, tracking_em: f32) -> Result<TextSurface> {
-        let line = self.text.line(text, size, weight, tracking_em)?;
+    /// One line of text. See `Type::line` for the measures.
+    pub fn text(&self, text: &str, style: TextStyle) -> Result<TextSurface> {
+        let TextStyle { size, weight, tracking, color: Rgb([r, g, b]), most } = style;
+        let line = self.text.line(text, size, weight, tracking, most)?;
         let brush = self.surface(line.w, line.h, |dc, at| {
-            let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+            let color = [r, g, b].map(|c| f32::from(c) / 255.0);
+            let color = D2D1_COLOR_F { r: color[0], g: color[1], b: color[2], a: 1.0 };
             // SAFETY: called between BeginDraw and EndDraw, on the context they gave out.
             unsafe {
                 // Coloured fringes would be wrong once DWM moves or fades the text.
                 dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-                let ink = dc.CreateSolidColorBrush(&white, None)?;
-                dc.DrawTextLayout(at, &line.layout, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                let ink = dc.CreateSolidColorBrush(&color, None)?;
+                dc.DrawTextLayout(at, &line.layout, &ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
             }
             Ok(())
         })?;

@@ -3,6 +3,7 @@ pub mod appbar;
 pub mod icons;
 pub mod launch;
 pub mod monitor;
+pub mod popup;
 pub mod status;
 pub mod taskbar;
 pub mod window;

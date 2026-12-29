@@ -1,5 +1,5 @@
 //! Which apps are on the bar, which of their windows are open, and what a click on a key means.
-use crate::config::Pin;
+use crate::{config::Pin, model::menu::WindowState};
 use std::collections::HashSet;
 
 /// Another app's window. Only a number: the window may be gone at any moment.
@@ -43,6 +43,8 @@ pub enum Action {
     /// Bring forward, and restore if minimized.
     Raise(WindowId),
     Minimize(WindowId),
+    /// Several windows are open: let the person choose.
+    List,
 }
 
 /// Tells keys apart. Two apps can share a program file, such as a browser and a web app installed from it.
@@ -199,6 +201,39 @@ impl Apps {
         self.list.len() < before
     }
 
+    pub fn is_pinned(&self, id: KeyId) -> bool {
+        self.list.iter().any(|a| a.key.id == id && a.pinned)
+    }
+
+    pub fn rename(&mut self, id: KeyId, name: String) {
+        if let Some(a) = self.list.iter_mut().find(|a| a.key.id == id) {
+            a.key.pin.name = name;
+        }
+    }
+
+    /// Pins or unpins an app. Returns the pinned apps in their new order.
+    pub fn pin(&mut self, id: KeyId, on: bool) -> Vec<Pin> {
+        if let Some(i) = self.position(id) {
+            let mut app = self.list.remove(i);
+            app.pinned = on;
+            // Behind the last pin, either way: as the newest pin, or as the nearest of the others.
+            let to = self.list.iter().take_while(|a| a.pinned).count();
+            self.list.insert(to, app);
+        }
+        self.list.iter().filter(|a| a.pinned).map(|a| a.key.pin.clone()).collect()
+    }
+
+    /// The windows of one app, last used first.
+    pub fn windows_of(&self, id: KeyId) -> Vec<(WindowId, WindowState)> {
+        let Some(a) = self.list.iter().find(|a| a.key.id == id) else { return vec![] };
+        let state = |w: &WindowId| match (self.minimized.contains(w), self.front == Some(*w)) {
+            (true, _) => WindowState::Minimized,
+            (_, true) => WindowState::Front,
+            _ => WindowState::Open,
+        };
+        a.windows.iter().map(|w| (*w, state(w))).collect()
+    }
+
     /// Every window on a key.
     pub fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
         self.list.iter().flat_map(|a| a.windows.iter().copied())
@@ -219,9 +254,8 @@ impl Apps {
         match (self.in_front(a), a.windows.as_slice()) {
             (_, []) => Action::Launch,
             (Some(only), [_]) => Action::Minimize(only),
-            // The one unused for longest comes next, so repeated clicks visit them all.
-            (Some(_), [.., last]) => Action::Raise(*last),
-            (None, [first, ..]) => Action::Raise(*first),
+            (None, [only]) => Action::Raise(*only),
+            (_, [_, _, ..]) => Action::List,
         }
     }
 
@@ -417,24 +451,15 @@ mod tests {
     }
 
     #[test]
-    fn with_several_windows_a_click_takes_the_last_used_then_the_next() {
+    fn with_several_windows_a_click_lets_the_person_choose() {
         let mut a = bar();
-        for id in 1..=3 {
-            open(&mut a, id, &[EXPLORER]);
-        }
+        open(&mut a, 1, &[EXPLORER]);
+        open(&mut a, 2, &[EXPLORER]);
+        assert_eq!(a.click(0), Action::List);
         front(&mut a, 2);
-        front(&mut a, 99);
-        assert_eq!(a.click(0), Action::Raise(WindowId(2)));
-        // Clicking again and again visits every window.
-        let mut seen = vec![];
-        front(&mut a, 2);
-        for _ in 0..3 {
-            let Action::Raise(WindowId(id)) = a.click(0) else { panic!("{:?}", a.click(0)) };
-            seen.push(id);
-            front(&mut a, id);
-        }
-        seen.sort();
-        assert_eq!(seen, [1, 2, 3]);
+        assert_eq!(a.click(0), Action::List);
+        a.on(Change::Closed(WindowId(1)));
+        assert_eq!(a.click(0), Action::Minimize(WindowId(2)));
     }
 
     #[test]
@@ -455,6 +480,43 @@ mod tests {
         open(&mut a, 1, &[TERMINAL, r"C:\host.exe"]);
         assert!(a.sweep());
         assert_eq!((names(&a), a.light(3)), (PINNED.map(String::from).to_vec(), Light::Running));
+    }
+
+    #[test]
+    fn pinning_puts_a_key_after_the_other_pins() {
+        let mut a = bar();
+        open(&mut a, 1, &[r"C:\x.exe"]);
+        open(&mut a, 2, &[r"C:\y.exe"]);
+        let y = a.keys().nth(5).unwrap().id;
+        assert_eq!(a.pin(y, true).iter().map(|p| p.name.as_str()).collect::<Vec<_>>()[3..], ["Terminal", "App 2"]);
+        assert_eq!((names(&a)[4..].to_vec(), a.position(y)), (vec!["App 2".to_string(), "App 1".into()], Some(4)));
+        a.on(Change::Closed(WindowId(2)));
+        assert!(!a.sweep(), "a pinned key stays");
+    }
+
+    #[test]
+    fn unpinning_moves_a_running_app_behind_the_pins_and_drops_a_closed_one() {
+        let mut a = bar();
+        open(&mut a, 1, &[EXPLORER]);
+        let (files, firefox) = (a.keys().next().unwrap().id, a.keys().nth(1).unwrap().id);
+        assert_eq!(a.pin(files, false).len(), 3);
+        assert_eq!((names(&a).last().unwrap().as_str(), a.light(3)), ("File Explorer", Light::Running));
+        a.pin(firefox, false);
+        assert!(a.sweep());
+        assert_eq!(names(&a), ["Edge", "Terminal", "File Explorer"]);
+    }
+
+    #[test]
+    fn windows_of_a_key_come_last_used_first() {
+        let mut a = bar();
+        for id in 1..=3 {
+            open(&mut a, id, &[EXPLORER]);
+        }
+        front(&mut a, 2);
+        a.on(Change::Minimized(WindowId(3), true));
+        let id = a.keys().next().unwrap().id;
+        use crate::model::menu::WindowState::*;
+        assert_eq!(a.windows_of(id), [(WindowId(2), Front), (WindowId(1), Open), (WindowId(3), Minimized)]);
     }
 
     #[test]

@@ -112,7 +112,8 @@ pub fn snapshot() -> Vec<Window> {
 }
 
 fn is_switchable(h: HWND) -> bool {
-    if !is_visible_root(h) || is_cloaked(h) {
+    // "Ghost" is what Windows shows in place of a window that hangs.
+    if !is_visible_root(h) || is_cloaked(h) || class_of(h) == "Ghost" {
         return false;
     }
     // SAFETY: plain queries; a stale handle only makes them fail.
@@ -130,18 +131,11 @@ pub fn describe(id: WindowId) -> Option<Window> {
     if !is_switchable(h) {
         return None;
     }
-    let process = process_of(h);
+    let process = app_process(h);
     if process == std::process::id() {
         return None;
     }
-    let (mut app, mut path) = program(process);
-    if class_of(h) == "ApplicationFrameWindow" {
-        // The frame belongs to Windows. The app is the process of the window inside it.
-        // SAFETY: as above.
-        if let Ok(inside) = unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) } {
-            (app, path) = program(process_of(inside));
-        }
-    }
+    let (app, path) = program(process);
     let apps: Vec<String> = own_id(h).into_iter().chain(app).collect();
     // These are not started by their program file: that would open the browser, or nothing.
     let by_id = apps.iter().find(|i| i.contains('!') || i.contains("_crx_"));
@@ -198,11 +192,80 @@ pub fn raise(id: WindowId) {
     }
 }
 
+/// Gives the focus back to a window, without restoring it.
+pub fn focus(id: WindowId) {
+    // SAFETY: as in `raise`.
+    unsafe {
+        let h = HWND(id.0 as _);
+        if !IsIconic(h).as_bool() && !SetForegroundWindow(h).as_bool() {
+            tracing::info!("the focus did not go back");
+        }
+    }
+}
+
 pub fn minimize(id: WindowId) {
     // SAFETY: as in `raise`.
     if !unsafe { ShowWindowAsync(HWND(id.0 as _), SW_MINIMIZE) }.as_bool() {
         // For example a window that runs as administrator.
         tracing::info!("Windows did not minimize a window");
+    }
+}
+
+/// The title, as Windows has it. Does not ask the other app. Never log it: it can hold private text.
+pub fn title(id: WindowId) -> String {
+    let mut text = [0u16; 256];
+    // SAFETY: the buffer carries its length.
+    let n = unsafe { InternalGetWindowText(HWND(id.0 as _), &mut text) } as usize;
+    one_line(&String::from_utf16_lossy(&text[..n]))
+}
+
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { ' ' } else { c }).collect()
+}
+
+/// Asks a window to close, like its own close button. The app may ask back, so let it come forward for that.
+pub fn close(id: WindowId) {
+    // SAFETY: posting does not wait; a stale handle only makes it fail.
+    unsafe {
+        if let Err(e) = AllowSetForegroundWindow(process_of(HWND(id.0 as _))) {
+            tracing::debug!("front not passed on: {e}");
+        }
+        if let Err(e) = PostMessageW(Some(HWND(id.0 as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) {
+            tracing::info!("a window could not be asked to close: {e}");
+        }
+    }
+}
+
+pub fn is_hung(id: WindowId) -> bool {
+    // SAFETY: Windows answers from what it knows; a stale handle is not hung.
+    unsafe { IsHungAppWindow(HWND(id.0 as _)) }.as_bool()
+}
+
+/// Whether ending the program of a hung window ends that app and nothing else. The desktop, the Windows taskbar and
+/// all folder windows share one program.
+pub fn can_force_close(id: WindowId) -> bool {
+    // SAFETY: no preconditions.
+    let shell = process_of(unsafe { GetShellWindow() });
+    is_hung(id) && app_process(HWND(id.0 as _)) != shell
+}
+
+/// Ends the program of a window, if that still hangs. Unsaved work is lost, so nothing but a hang justifies it.
+pub fn force_close(id: WindowId) {
+    if !can_force_close(id) {
+        tracing::info!("the app answers again and is left alone");
+        return;
+    }
+    // SAFETY: the handle is closed once.
+    let ended = unsafe {
+        OpenProcess(PROCESS_TERMINATE, false, app_process(HWND(id.0 as _))).and_then(|p| {
+            let ended = TerminateProcess(p, 1);
+            CloseHandle(p)?;
+            ended
+        })
+    };
+    match ended {
+        Ok(()) => tracing::info!("an app that hung was ended"),
+        Err(e) => tracing::warn!("an app that hangs could not be ended: {e}"),
     }
 }
 
@@ -264,6 +327,18 @@ fn process_of(h: HWND) -> u32 {
     id
 }
 
+/// The process that an app runs in. The frame around a store app belongs to Windows; the app is the window inside it.
+fn app_process(h: HWND) -> u32 {
+    if class_of(h) == "ApplicationFrameWindow" {
+        // SAFETY: a stale handle only gives an error.
+        let inside = unsafe { FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), None) };
+        if let Ok(inside) = inside {
+            return process_of(inside);
+        }
+    }
+    process_of(h)
+}
+
 /// The application ID the window declares for itself.
 fn own_id(h: HWND) -> Option<String> {
     // SAFETY: the shell reads a property kept with the window; the other app is not asked.
@@ -289,5 +364,15 @@ fn program(process: u32) -> (Option<String>, Option<String>) {
             tracing::warn!("process handle: {e}");
         }
         (id, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_is_always_one_line() {
+        assert_eq!(one_line("a\r\nb\tc\u{2028}d\u{2029}e \u{1F98A}"), "a  b c d e \u{1F98A}");
     }
 }

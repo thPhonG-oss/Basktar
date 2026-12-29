@@ -67,6 +67,8 @@ Others considered:
 
 **Status: proposed.** `windows`, `serde`, `toml`, `tracing`, `tracing-subscriber`. Anything else needs a reason here.
 
+- `toml_edit` (added 2026-12-30): pinning an app changes the settings file, and must keep the comments a person wrote in it. `toml` cannot do that.
+
 ## TD-7: Screen space
 
 **Status: decided.** Frame reserves 56 px at the bottom and nothing on the other sides, so maximized windows stop at the bar. To reach the real bottom edge, the Windows taskbar has to auto-hide.

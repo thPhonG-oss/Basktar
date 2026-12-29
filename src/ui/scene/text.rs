@@ -33,8 +33,8 @@ impl Type {
         self.inter.is_some()
     }
 
-    /// `size` is in physical pixels and is not rounded.
-    pub fn line(&self, text: &str, size: f32, weight: f32, tracking_em: f32) -> Result<Line> {
+    /// `size` is in physical pixels and is not rounded. Longer than `most` pixels, the line ends in an ellipsis.
+    pub fn line(&self, text: &str, size: f32, weight: f32, tracking_em: f32, most: Option<i32>) -> Result<Line> {
         let wide: Vec<u16> = text.encode_utf16().collect();
         let all = DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 };
         let axes = [DWRITE_FONT_AXIS_VALUE { axisTag: DWRITE_FONT_AXIS_TAG_WEIGHT, value: weight }];
@@ -48,7 +48,13 @@ impl Type {
             // Lets Inter pick the shapes drawn for this size.
             format.SetAutomaticFontAxes(DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let layout = self.write.CreateTextLayout(&wide, &format, f32::MAX, f32::MAX)?;
+            if most.is_some() {
+                let sign = self.write.CreateEllipsisTrimmingSign(&format)?;
+                let cut = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+                format.SetTrimming(&cut, &sign)?;
+            }
+            let room = most.map_or(f32::MAX, |m| m as f32);
+            let layout = self.write.CreateTextLayout(&wide, &format, room, f32::MAX)?;
             layout.cast::<IDWriteTextLayout1>()?.SetCharacterSpacing(0.0, tracking_em * size, 0.0, all)?;
             // Digits of equal width, so that a changing number does not move.
             let digits = self.write.CreateTypography()?;
@@ -90,7 +96,7 @@ mod tests {
     use super::*;
 
     fn width(t: &Type, text: &str) -> i32 {
-        t.line(text, 14.0, 600.0, -0.006).unwrap().w
+        t.line(text, 14.0, 600.0, -0.006, None).unwrap().w
     }
 
     #[test]
@@ -114,7 +120,22 @@ mod tests {
     #[test]
     fn weight_changes_the_letters() {
         let t = Type::new().unwrap();
-        let w = |weight| t.line("Notepad Notepad Notepad", 14.0, weight, 0.0).unwrap().w;
+        let w = |weight| t.line("Notepad Notepad Notepad", 14.0, weight, 0.0, None).unwrap().w;
         assert!(w(600.0) > w(400.0), "{} {}", w(600.0), w(400.0));
+    }
+
+    #[test]
+    fn a_long_line_is_cut_to_its_width() {
+        let t = Type::new().unwrap();
+        for text in [
+            "A very long title that goes on and on",
+            "Tiêu đề rất dài với 🦊 emoji ở giữa",
+            "عنوان طويل جدا لا ينتهي أبدا",
+        ] {
+            let cut = t.line(text, 14.0, 550.0, 0.0, Some(80)).unwrap();
+            assert!(cut.w <= 80 && cut.w > 50, "{text}: {}", cut.w);
+            assert_eq!(cut.h, t.line("A", 14.0, 550.0, 0.0, None).unwrap().h.max(cut.h), "one line");
+        }
+        assert_eq!(t.line("A", 14.0, 550.0, 0.0, Some(80)).unwrap().w, t.line("A", 14.0, 550.0, 0.0, None).unwrap().w);
     }
 }

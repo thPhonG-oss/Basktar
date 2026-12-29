@@ -1,5 +1,8 @@
 //! Where everything goes, in physical pixels relative to the bar's window.
-use crate::ui::tokens::*;
+use crate::{
+    model::menu::{Menu, Row},
+    ui::tokens::*,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RectI {
@@ -74,10 +77,91 @@ impl Layout {
     }
 }
 
+/// A menu or list above a key. Rises out of the bar, or floats above it if the bar is too short to carry it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopupLayout {
+    pub scale: f32,
+    /// Its window, relative to the bar's window.
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub pad: i32,
+    pub joint: i32,
+    pub attached: bool,
+    /// The rest is relative to its own window.
+    pub body: RectI,
+    /// The rows in view.
+    pub rows: Vec<RectI>,
+    /// The first row in view.
+    pub first: usize,
+}
+
+impl PopupLayout {
+    pub fn new(bar: &Layout, key: usize, menu: &Menu, width: f32) -> Self {
+        let px = |v: f32| (v * bar.scale).round() as i32;
+        let (w, side, joint) = (px(width), px(MENU_PAD), bar.joint);
+
+        let mut y = bar.pad + side;
+        let mut rows = vec![];
+        for row in menu.rows.iter().skip(menu.first).take(menu.shown()) {
+            let h = px(match row {
+                Row::Item { .. } | Row::Window { .. } => ROW_H,
+                Row::Line => LINE_H,
+                Row::Note(_) => NOTE_H,
+            });
+            rows.push(RectI { x: side, y, w: w - 2 * side, h });
+            y += h;
+        }
+        let height = y - bar.pad + px(MENU_PAD_BOTTOM);
+
+        // It may only stand on the flat part of the bar's top edge.
+        let inset = px(BAR_RADIUS) + joint;
+        let (from, to) = (bar.body.x + inset, bar.body.x + bar.body.w - inset - w);
+        let attached = from <= to;
+        let left = match bar.keys.get(key) {
+            Some(k) if attached => (k.x + k.w / 2 - w / 2).clamp(from, to),
+            _ => bar.body.x + (bar.body.w - w) / 2,
+        };
+        // Beside the body: the joints, or only the hairline.
+        let beside = if attached { joint } else { bar.pad };
+        for r in &mut rows {
+            r.x += beside;
+        }
+        let h = bar.pad + height + if attached { 0 } else { bar.pad };
+        // Attached, it covers the hairline of the bar, so that the two become one shape.
+        let bottom = if attached { bar.pad } else { 2 * bar.pad - px(FLOAT_GAP) };
+        Self {
+            scale: bar.scale,
+            x: left - beside,
+            y: bottom - h,
+            w: w + 2 * beside,
+            h,
+            pad: bar.pad,
+            joint,
+            attached,
+            body: RectI { x: beside, y: bar.pad, w, h: height },
+            rows,
+            first: menu.first,
+        }
+    }
+
+    /// The row at a point, counted from the top of the whole list.
+    pub fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.rows.iter().position(|r| r.contains(x, y)).map(|i| i + self.first)
+    }
+
+    /// Whether a point is on the close button at the end of this row.
+    pub fn close_at(&self, x: i32, y: i32, row: usize) -> bool {
+        let r = row.checked_sub(self.first).and_then(|i| self.rows.get(i));
+        r.is_some_and(|r| r.contains(x, y) && x >= r.x + r.w - (ROW_H * self.scale).round() as i32)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::SizeChoice, ui::tokens::metrics};
+    use crate::config::SizeChoice;
 
     fn at_100(keys: usize) -> Layout {
         Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), keys)
@@ -115,6 +199,64 @@ mod tests {
     #[test]
     fn no_keys_is_fine() {
         assert_eq!(at_100(0).body.w, 188);
+    }
+
+    fn menu() -> crate::model::menu::Menu {
+        crate::model::menu::Menu::app(true, 3, false) // item, item, line, item
+    }
+
+    #[test]
+    fn a_menu_rises_over_its_key() {
+        let bar = at_100(5);
+        let p = PopupLayout::new(&bar, 2, &menu(), MENU_W);
+        // Key 2 is at 224..272, so its middle is 248 from the left of the bar's window.
+        assert!(p.attached);
+        assert_eq!((p.body.w, p.body.x + p.x + 124), (248, 248));
+        assert_eq!(p.rows[0], RectI { x: p.body.x + 12, y: p.body.y + 12, w: 224, h: 38 });
+        assert_eq!((p.rows[1].y - p.rows[0].y, p.rows[3].y - p.rows[2].y), (38, 13));
+        assert_eq!(p.body.h, 12 + 38 + 38 + 13 + 38 + 10);
+        // It covers the bar's hairline, so that the two become one shape.
+        assert_eq!(p.y + p.h, bar.pad);
+    }
+
+    #[test]
+    fn a_menu_over_the_first_key_stays_on_the_flat_part_of_the_bar() {
+        for bar in [at_100(6), at_125(6)] {
+            let px = |v: f32| (v * bar.scale).round() as i32;
+            let p = PopupLayout::new(&bar, 0, &menu(), MENU_W);
+            assert_eq!(p.x + p.body.x, bar.body.x + px(BAR_RADIUS) + p.joint);
+            let key = bar.keys[0];
+            assert!((p.x + p.body.x..p.x + p.body.x + p.body.w).contains(&(key.x + key.w / 2)));
+            let p = PopupLayout::new(&bar, 5, &menu(), LIST_W);
+            assert_eq!(p.x + p.body.x + p.body.w, bar.body.x + bar.body.w - px(BAR_RADIUS) - p.joint);
+        }
+    }
+
+    #[test]
+    fn a_menu_wider_than_the_bar_floats_above_it() {
+        let bar = at_100(1);
+        let p = PopupLayout::new(&bar, 0, &menu(), LIST_W);
+        assert!(!p.attached);
+        assert_eq!(p.x + p.w / 2, bar.w / 2);
+        assert_eq!(p.y + p.h, bar.pad - 8 + p.pad);
+    }
+
+    #[test]
+    fn rows_know_what_the_mouse_is_on() {
+        let p = PopupLayout::new(&at_100(5), 2, &menu(), MENU_W);
+        let r = p.rows[1];
+        assert_eq!((p.row_at(r.x, r.y), p.row_at(r.x - 1, r.y), p.row_at(r.x, r.y + r.h)), (Some(1), None, Some(2)));
+        assert!(p.close_at(r.x + r.w - 5, r.y + 5, 1) && !p.close_at(r.x + 5, r.y + 5, 1));
+    }
+
+    #[test]
+    fn only_rows_in_view_are_laid_out() {
+        use crate::model::{apps::WindowId, menu::*};
+        let mut m = Menu::list("A", (0..25).map(|i| (WindowId(i), i.to_string(), WindowState::Open)).collect());
+        m.key(Key::End);
+        let p = PopupLayout::new(&at_100(8), 3, &m, LIST_W);
+        assert_eq!((p.rows.len(), p.body.h), (10, 12 + 380 + 10));
+        assert_eq!(p.row_at(p.rows[0].x, p.rows[0].y), Some(15), "rows count from the top of the whole list");
     }
 
     #[test]

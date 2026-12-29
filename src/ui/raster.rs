@@ -1,6 +1,7 @@
 //! Shapes drawn by formula into premultiplied BGRA pixels.
+use crate::model::menu::Glyph;
 use crate::ui::{
-    layout::{Layout, RectI},
+    layout::{Layout, PopupLayout, RectI},
     tokens::*,
 };
 
@@ -61,23 +62,97 @@ fn boxed(x: f32, y: f32, [l, t, w, h]: [f32; 4]) -> f32 {
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)
 }
 
+/// Black inside an edge at signed distance `d`, and a hairline just outside it.
+fn black(d: f32, scale: f32) -> [f32; 4] {
+    let black = cover(d);
+    let line = HAIRLINE_ALPHA * cover(d - HAIRLINE * scale) * (1.0 - black);
+    let alpha = black + line;
+    let white = if alpha > 0.0 { 255.0 * line / alpha } else { 0.0 };
+    [white, white, white, alpha]
+}
+
+/// Black that stands on an edge below it: rounded on top, with a concave joint on each side of its foot.
+fn standing(w: i32, h: i32, body: &RectI, joint: i32, scale: f32) -> Image {
+    let (wide, high, joint) = (w as f32, h as f32, joint as f32);
+    // The body runs on below, so it has no bottom edge.
+    let (top, bottom) = (body.y as f32, high + 100.0);
+    let body = RectF { cx: wide / 2.0, cy: (top + bottom) / 2.0, hw: body.w as f32 / 2.0, hh: (bottom - top) / 2.0 };
+    draw(w, h, |x, y| {
+        let mut d = rounded(x, y, &body, BAR_RADIUS * scale);
+        let from_side = x.min(wide - x);
+        if from_side < joint && y >= high - joint {
+            d = d.min(joint - from_side.hypot(y - (high - joint)));
+        }
+        black(d, scale)
+    })
+}
+
 /// The bar with its joints and hairline, as large as the window.
 pub fn bar(l: &Layout) -> Image {
-    let (w, h, joint) = (l.w as f32, l.h as f32, l.joint as f32);
-    // The body runs on below the screen, so it has no bottom edge.
-    let (top, bottom) = (l.pad as f32, h + 100.0);
-    let body = RectF { cx: w / 2.0, cy: (top + bottom) / 2.0, hw: l.body.w as f32 / 2.0, hh: (bottom - top) / 2.0 };
-    draw(l.w, l.h, |x, y| {
-        let mut d = rounded(x, y, &body, BAR_RADIUS * l.scale);
-        let from_side = x.min(w - x);
-        if from_side < joint && y >= h - joint {
-            d = d.min(joint - from_side.hypot(y - (h - joint)));
-        }
-        let black = cover(d);
-        let line = HAIRLINE_ALPHA * cover(d - HAIRLINE * l.scale) * (1.0 - black);
-        let alpha = black + line;
-        let white = if alpha > 0.0 { 255.0 * line / alpha } else { 0.0 };
-        [white, white, white, alpha]
+    standing(l.w, l.h, &l.body, l.joint, l.scale)
+}
+
+/// The ground of a menu or list, as large as its window.
+pub fn popup(l: &PopupLayout) -> Image {
+    if l.attached {
+        return standing(l.w, l.h, &l.body, l.joint, l.scale);
+    }
+    floating(l.w, l.h, &l.body, BAR_RADIUS, l.scale)
+}
+
+/// Black that touches nothing, with its hairline.
+fn floating(w: i32, h: i32, body: &RectI, radius: f32, scale: f32) -> Image {
+    let (hw, hh) = (body.w as f32 / 2.0, body.h as f32 / 2.0);
+    let shape = RectF { cx: body.x as f32 + hw, cy: body.y as f32 + hh, hw, hh };
+    draw(w, h, |x, y| black(rounded(x, y, &shape, radius * scale), scale))
+}
+
+/// The ground of a name, around a text of this size. Returns it with the place of the text inside.
+pub fn tip(text_w: i32, text_h: i32, scale: f32) -> (Image, i32, i32) {
+    let px = |v: f32| (v * scale).round() as i32;
+    let pad = (HAIRLINE * scale).ceil() as i32;
+    let body = RectI { x: pad, y: pad, w: text_w + 2 * px(TIP_SIDE), h: px(TIP_H) };
+    let image = floating(body.w + 2 * pad, body.h + 2 * pad, &body, TIP_RADIUS, scale);
+    (image, pad + px(TIP_SIDE), pad + (body.h - text_h) / 2)
+}
+
+/// A round dot.
+pub fn dot(size: i32, Rgb([r, g, b]): Rgb) -> Image {
+    let half = size as f32 / 2.0;
+    draw(size, size, |x, y| [f32::from(r), f32::from(g), f32::from(b), cover((x - half).hypot(y - half) - half)])
+}
+
+/// A plain shape in one colour, with superellipse corners.
+pub fn plate(w: i32, h: i32, radius: f32, Rgb([r, g, b]): Rgb) -> Image {
+    let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
+    let shape = RectF { cx: hw, cy: hh, hw, hh };
+    let radius = radius.min(hw).min(hh);
+    draw(w, h, |x, y| [f32::from(r), f32::from(g), f32::from(b), cover(rounded(x, y, &shape, radius))])
+}
+
+/// Distance to a line from `a` to `b`.
+fn line(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let t = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    (x - a.0 - t * dx).hypot(y - a.1 - t * dy)
+}
+
+/// A glyph in a 20 by 20 box, drawn with a round pen 1.6 wide.
+pub fn glyph(which: Glyph, scale: f32, Rgb([r, g, b]): Rgb) -> Image {
+    let strokes: &[&[(f32, f32)]] = match which {
+        Glyph::Plus => &[&[(10.0, 3.6), (10.0, 16.4)], &[(3.6, 10.0), (16.4, 10.0)]],
+        Glyph::Close => &[&[(5.0, 5.0), (15.0, 15.0)], &[(15.0, 5.0), (5.0, 15.0)]],
+        Glyph::Pin => &[
+            &[(6.8, 2.8), (13.2, 2.8), (13.2, 8.8), (15.4, 12.2), (4.6, 12.2), (6.8, 8.8), (6.8, 2.8)],
+            &[(10.0, 12.4), (10.0, 17.6)],
+        ],
+    };
+    let size = (20.0 * scale).round() as i32;
+    draw(size, size, |x, y| {
+        let (x, y) = (x / scale, y / scale);
+        let pairs = strokes.iter().flat_map(|s| s.windows(2));
+        let d = pairs.map(|p| line(x, y, p[0], p[1])).fold(f32::MAX, f32::min);
+        [f32::from(r), f32::from(g), f32::from(b), cover((d - 0.8) * scale)]
     })
 }
 
@@ -255,6 +330,50 @@ mod tests {
             }
         }
         assert!(rects.len() < 60, "{}", rects.len());
+    }
+
+    #[test]
+    fn a_popup_joins_the_bar_and_has_a_hairline() {
+        use crate::model::menu::Menu;
+        let bar = five_keys();
+        let p = PopupLayout::new(&bar, 2, &Menu::app(true, 1, false), MENU_W);
+        let i = popup(&p);
+        let (mid, bottom) = (p.w / 2, p.h - 1);
+        assert_eq!((i.w, i.h), (p.w, p.h));
+        assert_eq!((i.at(mid, 0), i.at(mid, bottom), i.at(p.joint - 1, bottom)), ([69; 4], BLACK, BLACK));
+        assert_eq!(i.at(0, p.h / 2), CLEAR);
+    }
+
+    #[test]
+    fn a_popup_that_floats_is_closed_all_around() {
+        use crate::model::menu::Menu;
+        let bar = Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 1);
+        let i = popup(&PopupLayout::new(&bar, 0, &Menu::app(true, 1, false), LIST_W));
+        assert_eq!((i.at(i.w / 2, 0), i.at(i.w / 2, i.h - 1)), ([69; 4], [69; 4]));
+        assert_eq!((i.at(0, 0), i.at(i.w - 1, i.h - 1)), (CLEAR, CLEAR));
+    }
+
+    #[test]
+    fn a_name_has_room_around_its_text() {
+        let (i, x, y) = tip(50, 16, 1.0);
+        assert_eq!((i.w, i.h, x, y), (50 + 22 + 2, 29 + 2, 12, 7));
+        assert_eq!((i.at(i.w / 2, i.h / 2), i.at(0, 0)), (BLACK, CLEAR));
+    }
+
+    #[test]
+    fn a_dot_is_round() {
+        let d = dot(70, WHITE);
+        // On the diagonal a circle ends 14.6 % of its size before the corner of its box.
+        assert!(d.at(9, 9)[3] == 0 && d.at(12, 12)[3] == 255);
+    }
+
+    #[test]
+    fn glyphs_are_drawn_where_the_design_has_them() {
+        use crate::model::menu::Glyph;
+        let on = |g, x, y| glyph(g, 5.0, WHITE).at(x, y)[3] > 200; // 100 px for a 20 px box
+        assert!(on(Glyph::Plus, 50, 50) && on(Glyph::Plus, 50, 25) && !on(Glyph::Plus, 30, 30));
+        assert!(on(Glyph::Close, 50, 50) && on(Glyph::Close, 32, 32) && !on(Glyph::Close, 50, 30));
+        assert!(!on(Glyph::Pin, 5, 5));
     }
 
     #[test]

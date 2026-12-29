@@ -12,6 +12,30 @@ pub const SIDE_GROUP_MVP: f32 = 72.0;
 pub const SIDE_INNER: f32 = 9.0;
 /// Free width that must remain when the bar is full: 24 on each side.
 pub const SCREEN_MARGIN: f32 = 48.0;
+/// Width of the app menu and of the window list.
+pub const MENU_W: f32 = 248.0;
+pub const LIST_W: f32 = 320.0;
+pub const ROW_H: f32 = 38.0;
+pub const ROW_RADIUS: f32 = 12.0;
+/// Room for a dividing line, and for a note above the commands.
+pub const LINE_H: f32 = 13.0;
+pub const NOTE_H: f32 = 30.0;
+/// Around the rows: top and sides, then bottom.
+pub const MENU_PAD: f32 = 12.0;
+pub const MENU_PAD_BOTTOM: f32 = 10.0;
+/// Between the bar and what floats above it.
+pub const FLOAT_GAP: f32 = 8.0;
+/// The name of an app above its key.
+pub const TIP_H: f32 = 29.0;
+pub const TIP_SIDE: f32 = 11.0;
+pub const TIP_RADIUS: f32 = 9.0;
+pub const TIP_MOST: f32 = 400.0;
+pub const WHITE: Rgb = Rgb([255; 3]);
+pub const TEXT_SECONDARY: Rgb = Rgb([0xB9, 0xBB, 0xC1]);
+pub const TEXT_MUTED: Rgb = Rgb([0x9A, 0x9C, 0xA2]);
+pub const WARNING: Rgb = Rgb([0xFF, 0x7A, 0x66]);
+pub const CONTROL: Rgb = Rgb([0x1E, 0x1F, 0x22]);
+pub const TRACK: Rgb = Rgb([0x30, 0x31, 0x37]);
 pub const HAIRLINE: f32 = 0.8;
 pub const HAIRLINE_ALPHA: f32 = 0.34;
 /// Exponent of the superellipse corners: 2^1.35.
@@ -123,6 +147,18 @@ mod tests {
             t["hairline"]["color"],
             format!("rgba(255,255,255,{})", HAIRLINE_ALPHA.to_string().trim_start_matches('0'))
         );
+        for (ours, name) in [
+            (WHITE, "text"),
+            (TEXT_SECONDARY, "text-secondary"),
+            (TEXT_MUTED, "text-muted"),
+            (WARNING, "warning"),
+            (CONTROL, "control"),
+            (TRACK, "track"),
+        ] {
+            assert_eq!(ours, hex(&t["color"][name]), "{name}");
+        }
+        near("ROW_RADIUS", ROW_RADIUS, &t["radius"]["row"]);
+        near("TIP_RADIUS", TIP_RADIUS, &t["radius"]["tooltip"]);
         for (choice, name) in
             [(SizeChoice::Compact, "compact"), (SizeChoice::Regular, "regular"), (SizeChoice::Large, "large")]
         {
