@@ -129,6 +129,12 @@ Rules for all of them:
 - No shadow and no dimming of the desktop.
 - `control` is the ground of anything you can press. `tile` groups things you read.
 
+**Name.** 13 / 18 / 500 on black, padding 5 × 11, radius 9, 8 above the bar, centred on the key. Appears after 400 ms, and at once when the mouse moves on to the next key. Hidden while a menu is open.
+
+**App menu.** 248 wide, rises above the key on a right click. Rows are 38 high, radius 12, `body`, with an 18 px glyph; the one under the mouse gets `control`. In this order: New window; Pin to the bar or Unpin from the bar; a line; Close window or Close all *n* windows. An app that is not running has no Close. One that hangs says "Not responding" on top and offers Force close in `warning` instead.
+
+**Window list.** 320 wide, rises above the key when an app with several windows is clicked. One row per window, last used first, title cut with an ellipsis. A dot of `glow` marks the one in front; minimized ones are `text-secondary` and say so. Pointing at a row shows a close button. At most ten rows, then it scrolls.
+
 **Launcher.** Six columns of icons at 52, names in `small`. Search field at the bottom, 50 high, radius 16, already focused. At most 12 results. The first is highlighted and opens with Enter. A name whose word starts with the text ranks above one that merely contains it. Nothing found: "No app by that name".
 
 **Quick settings.** Four switches, 56 × 52, radius 15; lit ones use `glow` with an `on-light` glyph. Two sliders, 48 high, radius 16, filled with `glow`. A row of scenes, 40 × 30. Something that is missing keeps its place, dimmed, and says why.
@@ -184,7 +190,6 @@ One bar per monitor. Side groups and panels appear on the primary one only; the 
 
 These follow the rules above, but need a drawing before they are built:
 
-- App menu, window list and tooltip in their final form. All rise above the key like the tray. **Needed before Phase 2.**
 - Bars without side groups, on secondary monitors.
 - Displays and About pages in Settings.
 - Compact and Large sizes.
