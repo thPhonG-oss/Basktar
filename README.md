@@ -4,7 +4,7 @@ A black taskbar of backlit keys for Windows 11, written in Rust. It sits on the 
 
 ![The design, drawn natively on Windows](docs/design/frame-native.png)
 
-**State:** phase 1. The bar shows pinned apps and opens them, tells the time and battery, reserves its own space, and shares the edge with the Windows taskbar. It does not track running windows yet. The picture above is the design prototype, which shows more than phase 1 does.
+**State:** early. The bar shows pinned and running apps, with a light under those that run and a ring around the one in front. A click opens, raises or minimizes. It tells the time and battery, reserves its own space, and shares the edge with the Windows taskbar. There are no menus, tooltips or keyboard access yet. The picture above is the design prototype, which shows more than that.
 
 ## Run
 
