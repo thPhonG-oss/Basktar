@@ -4,26 +4,39 @@ use crate::{
     home::Home,
     model::pointer::{Input, Pointer},
     platform::{
+        appbar::{self, AppBar},
         icons, launch,
         monitor::{self, Monitor},
         status,
         window::{self, Mouse, Sender},
     },
     ui::{
-        layout::Layout,
+        layout::{Layout, RectI},
         raster,
         scene::{Scene, gfx::Gfx},
         tokens,
     },
 };
 use std::{ops::ControlFlow, path::PathBuf};
-use windows::{Win32::Foundation::HWND, core::Result};
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE},
+    },
+    core::Result,
+};
 
 /// Everything that can happen to Frame. Sent through the UI thread's own Windows queue.
 #[derive(Debug)]
 pub enum Event {
     Quit,
     DisplayChanged,
+    /// A notice about reserved space: one of the `ABN_` codes.
+    AppBar {
+        code: u32,
+        on: bool,
+    },
+    ShellRestarted,
     Timer(usize),
     /// Position inside the bar's window, and the time of the message.
     Mouse {
@@ -57,6 +70,8 @@ struct View {
     monitor: Monitor,
     layout: Layout,
     scene: Scene,
+    /// The visible part of the window.
+    region: Vec<RectI>,
     /// Which keys show an icon or its stand-in.
     dressed: Vec<bool>,
 }
@@ -66,6 +81,9 @@ pub struct App {
     bar: HWND,
     gfx: Gfx,
     view: Option<View>,
+    space: Option<AppBar>,
+    /// Something covers the whole monitor, so the bar stays out of the way.
+    full_screen: bool,
     pointer: Pointer,
     /// Goes up with every rebuild, so that late icons of an older size are recognised.
     generation: u32,
@@ -83,6 +101,8 @@ impl App {
             bar,
             gfx: Gfx::new()?,
             view: None,
+            space: None,
+            full_screen: false,
             pointer: Pointer::default(),
             generation: 0,
             icon_cache: home.data.join("icons"),
@@ -102,6 +122,17 @@ impl App {
                 self.pointer.on(Input::Cancel, 0);
                 self.show_looks();
                 window::after(self.bar, TIMER_SETTLE, SETTLE_MS);
+            }
+            Event::AppBar { code: ABN_FULLSCREENAPP, on } => {
+                self.full_screen = on && self.view.as_ref().is_some_and(|v| appbar::front_covers(&v.monitor.rect));
+                self.reveal();
+            }
+            Event::AppBar { code: ABN_POSCHANGED | ABN_STATECHANGE, .. } => self.place(),
+            Event::AppBar { .. } => {}
+            Event::ShellRestarted => {
+                tracing::info!("the Windows shell has restarted");
+                self.space = None;
+                self.place();
             }
             Event::Timer(TIMER_SETTLE) => {
                 if let Err(e) = self.settle() {
@@ -128,6 +159,24 @@ impl App {
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
+    }
+
+    /// Reserves space and puts the bar on it.
+    fn place(&mut self) {
+        let Some(v) = &self.view else { return };
+        let space = self.space.get_or_insert_with(|| AppBar::register(self.bar));
+        let bottom = space.update(v.monitor.rect, v.layout.body.h);
+        if let Err(e) = window::place(self.bar, v.layout.w, v.layout.h, &v.region, &v.monitor.rect, bottom) {
+            tracing::error!("the bar could not be moved: {e}");
+        }
+    }
+
+    fn reveal(&self) {
+        if self.full_screen || self.view.is_none() {
+            window::hide(self.bar);
+        } else {
+            window::show(self.bar);
+        }
     }
 
     fn mouse(&mut self, kind: Mouse, x: i32, y: i32, at: u32) {
@@ -194,7 +243,7 @@ impl App {
     fn settle(&mut self) -> Result<()> {
         let now = self.wanted_monitor();
         if now.is_some() && now == self.view.as_ref().map(|v| v.monitor.clone()) {
-            window::show(self.bar);
+            self.reveal();
             return Ok(());
         }
         self.rebuild().or_else(|e| {
@@ -222,6 +271,7 @@ impl App {
         }
         let Some(monitor) = self.wanted_monitor() else {
             tracing::warn!("no monitor connected");
+            self.space = None;
             window::hide(self.bar);
             return Ok(());
         };
@@ -235,12 +285,18 @@ impl App {
         let shape = raster::bar(&layout);
         let palette = tokens::palette(self.config.scene, status::windows_is_light());
         let scene = Scene::new(&self.gfx, self.bar, &layout, &shape, &palette, status::animations_on())?;
-        window::place(self.bar, layout.w, layout.h, &raster::region(&shape), &monitor.rect, monitor.rect.bottom)?;
-        window::show(self.bar);
         self.generation += 1;
         let pins = self.config.pinned[..layout.keys.len()].to_vec();
         icons::load(pins, layout.icon, self.icon_cache.clone(), self.generation, Sender::new(self.bar));
-        self.view = Some(View { monitor, dressed: vec![false; layout.keys.len()], layout, scene });
+        self.view = Some(View {
+            monitor,
+            dressed: vec![false; layout.keys.len()],
+            region: raster::region(&shape),
+            layout,
+            scene,
+        });
+        self.place();
+        self.reveal();
         Ok(())
     }
 }

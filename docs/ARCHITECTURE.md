@@ -110,4 +110,4 @@ The bar, from back to front: black, keys, light under running apps, one sliding 
 - A panic must not unwind into Windows: release builds abort, after a hook writes the log.
 - A bad settings file never prevents startup. Log it, keep the file, use defaults.
 - Frame changes one Windows setting: taskbar auto-hide. It writes the old value to disk first, changes it on the worker thread, and restores it on exit. After a crash, the next start reads the note and restores the setting when it exits (TD-7).
-- Reserved space at the bottom is released on exit. **Untested** after a crash.
+- Reserved space at the bottom is released on exit. After a crash Windows takes it back by itself (measured, `tests/win/space.ps1`).

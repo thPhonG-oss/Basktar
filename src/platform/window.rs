@@ -1,9 +1,10 @@
 //! Window classes, the window procedure and the message loop.
+use crate::platform::appbar::WM_APPBAR;
 use crate::{
     app::{App, Event},
     ui::layout::RectI,
 };
-use std::ops::ControlFlow;
+use std::{ops::ControlFlow, sync::OnceLock};
 use windows::{
     Win32::{
         Foundation::*,
@@ -67,6 +68,13 @@ fn event_in(message: u32, w: WPARAM, l: LPARAM) -> Option<Event> {
     (message == WM_EVENT && l == mark()).then(|| unsafe { *Box::from_raw(w.0 as *mut Event) })
 }
 
+/// The message Explorer broadcasts when it has started again. Its number is the same for the whole session.
+fn shell_restarted() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    // SAFETY: no preconditions.
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
 extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(e) = event_in(m, w, l) {
         // Only a modal loop dispatches these. We run none while the bar exists.
@@ -74,6 +82,8 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         return LRESULT(0);
     }
     match m {
+        WM_APPBAR => Sender::new(h).send(Event::AppBar { code: w.0 as u32, on: l.0 != 0 }),
+        _ if m == shell_restarted() => Sender::new(h).send(Event::ShellRestarted),
         WM_CLOSE => Sender::new(h).send(Event::Quit),
         WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),
         WM_MOUSEMOVE => {
