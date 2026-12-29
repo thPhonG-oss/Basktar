@@ -32,6 +32,10 @@ const CLASS: PCWSTR = w!("FramePopup");
 extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let at = || (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
     let input = match m {
+        // SAFETY: forwards exactly what Windows passed in.
+        WM_GETOBJECT => {
+            return crate::platform::access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
+        }
         WM_MOUSEMOVE => {
             crate::platform::window::track_leave(h);
             let (x, y) = at();

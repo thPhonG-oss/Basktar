@@ -39,6 +39,17 @@ pub enum Row {
 }
 
 impl Row {
+    /// What a screen reader says.
+    pub fn say(&self) -> String {
+        match self {
+            Row::Item { text, .. } | Row::Note(text) => text.clone(),
+            Row::Window { title, state: WindowState::Front, .. } => format!("{title}, in front"),
+            Row::Window { title, state: WindowState::Minimized, .. } => format!("{title}, minimized"),
+            Row::Window { title, .. } => title.clone(),
+            Row::Line => String::new(),
+        }
+    }
+
     fn command(&self) -> Option<Command> {
         match self {
             Row::Item { command, .. } => Some(*command),
@@ -101,6 +112,18 @@ impl Menu {
 
     pub fn command(&self, row: usize) -> Option<Command> {
         self.rows.get(row)?.command()
+    }
+
+    /// Names a row for as long as it means the same thing: a window by its handle, a command by its place.
+    pub fn id_of(&self, row: usize) -> i32 {
+        match self.rows.get(row) {
+            Some(Row::Window { id, .. }) => id.0 as i32,
+            _ => row as i32,
+        }
+    }
+
+    pub fn row_of(&self, id: i32) -> Option<usize> {
+        (0..self.rows.len()).find(|r| self.id_of(*r) == id)
     }
 
     /// How many rows are in view.

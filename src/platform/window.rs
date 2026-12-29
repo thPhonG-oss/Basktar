@@ -3,7 +3,7 @@ use crate::{
     app::{App, Event},
     home::Home,
     model::focus::Press,
-    platform::{appbar::WM_APPBAR, taskbar},
+    platform::{access, appbar::WM_APPBAR, taskbar},
     ui::layout::RectI,
 };
 use std::{ops::ControlFlow, sync::OnceLock};
@@ -167,6 +167,10 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_RBUTTONDOWN => send_mouse(h, Mouse::MenuDown, l, false),
         WM_RBUTTONUP => send_mouse(h, Mouse::MenuUp, l, false),
         WM_CAPTURECHANGED => send_mouse(h, Mouse::Cancel, LPARAM(0), false),
+        WM_GETOBJECT => {
+            // SAFETY: forwards exactly what Windows passed in.
+            return access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
+        }
         WM_HOTKEY => Sender::new(h).send(Event::Hotkey),
         WM_KEYDOWN | WM_SYSKEYDOWN => match press(w) {
             Some(p) => Sender::new(h).send(Event::Press(p)),

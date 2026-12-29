@@ -3,12 +3,13 @@ use crate::{
     config::{self, Config},
     home::Home,
     model::{
-        apps::{Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
+        apps::{self, Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
         focus::{Do, Focus, Press},
         menu::{Command, Menu},
         pointer::{Input, Look, Pointer},
     },
     platform::{
+        access::{Access, Item, Kind},
         appbar::{self, AppBar},
         icons,
         launch::{self, Outcome},
@@ -55,6 +56,11 @@ pub enum Event {
     },
     /// Alt + B.
     Hotkey,
+    /// A screen reader asks to use a key of the bar, or a row of a menu.
+    Invoke {
+        kind: Kind,
+        id: i32,
+    },
     /// A key press while the bar has the keyboard.
     Press(Press),
     /// Another window has the keyboard now.
@@ -244,6 +250,9 @@ pub struct App {
     focus: Focus,
     /// The window that had the keyboard before the bar.
     focus_back: Option<WindowId>,
+    /// What a screen reader sees of the bar and of the menu.
+    bar_access: Option<Access>,
+    popup_access: Option<Access>,
     tip: Tip,
     popup: Option<Popup>,
     /// Windows that Windows hid because they hang.
@@ -288,6 +297,10 @@ impl App {
             pointer: Pointer::default(),
             focus: Focus::default(),
             focus_back: None,
+            bar_access: Access::new(bar, Kind::Bar, Sender::new(bar))
+                .inspect_err(|e| tracing::error!("screen readers cannot read the bar: {e}"))
+                .ok(),
+            popup_access: None,
             tip: Tip::default(),
             popup: None,
             hung: vec![],
@@ -317,6 +330,17 @@ impl App {
             Event::Quit => return ControlFlow::Break(Ok(())),
             Event::Popup(input) => self.popup_input(input),
             Event::Hotkey => self.hotkey(),
+            Event::Invoke { kind: Kind::Bar, id } => {
+                let key = self.view.as_ref().and_then(|v| v.keys.iter().find(|k| k.id.number() == id)).cloned();
+                if let Some(key) = key {
+                    self.click(key, false, false);
+                }
+            }
+            Event::Invoke { kind: Kind::Menu, id } => {
+                if let Some(c) = self.popup.as_ref().and_then(|p| p.menu.command(p.menu.row_of(id)?)) {
+                    self.choose(c);
+                }
+            }
             Event::Press(p) => self.press(p),
             Event::KeyboardLost => self.leave(false),
             Event::Name { path, name } => {
@@ -650,6 +674,7 @@ impl App {
         if let Err(e) = done {
             tracing::error!("the lights are not right: {e}");
         }
+        self.tell_bar();
     }
 
     /// Follows the mouse from key to key.
@@ -722,6 +747,33 @@ impl App {
         own.unwrap_or(&key.pin.name).clone()
     }
 
+    /// Tells a screen reader what is on the bar.
+    fn tell_bar(&self) {
+        let (Some(a), Some(v)) = (&self.bar_access, &self.view) else { return };
+        let (x, y) = window::origin(self.bar);
+        let item = |(k, r): (&Key, &RectI)| {
+            let light = self.apps.position(k.id).map_or(Light::Off, |i| self.apps.light(i));
+            let name = apps::say(&self.name_of(k), light, self.apps.windows_of(k.id).len());
+            Item { id: k.id.number(), name, at: RectI { x: r.x + x, y: r.y + y, ..*r } }
+        };
+        let focus = self.focus.at().and_then(|at| v.keys.get(at)).map(|k| k.id.number());
+        a.show(v.keys.iter().zip(&v.layout.keys).map(item).collect(), focus);
+    }
+
+    /// Tells a screen reader what is in the menu.
+    fn tell_popup(&self) {
+        let Some(a) = &self.popup_access else { return };
+        let Some(p) = &self.popup else { return a.show(vec![], None) };
+        let (x, y) = window::origin(self.bar);
+        let (x, y) = (x + p.layout.x, y + p.layout.y);
+        let rows = p.menu.rows.iter().enumerate().skip(p.layout.first).zip(&p.layout.rows);
+        let items = rows.filter_map(|((i, row), r)| {
+            p.menu.command(i)?;
+            Some(Item { id: p.menu.id_of(i), name: row.say(), at: RectI { x: r.x + x, y: r.y + y, ..*r } })
+        });
+        a.show(items.collect(), p.menu.over.map(|o| p.menu.id_of(o)));
+    }
+
     fn key_ids(&self) -> Vec<KeyId> {
         self.view.as_ref().map(|v| v.keys.iter().map(|k| k.id).collect()).unwrap_or_default()
     }
@@ -769,6 +821,7 @@ impl App {
         let at = self.focus.at();
         tracing::debug!("keyboard on {}", at.map_or("-".into(), |a| a.to_string()));
         self.draw(|s, _| s.set_focus(at));
+        self.tell_bar();
         // The name helps here as much as with the mouse, and there is nothing to wait for.
         self.hide_name();
         self.tip.over = at;
@@ -865,6 +918,12 @@ impl App {
             wheel,
             by_keys,
         });
+        if self.popup_access.is_none() {
+            self.popup_access = Access::new(window, Kind::Menu, Sender::new(self.bar))
+                .inspect_err(|e| tracing::error!("screen readers cannot read menus: {e}"))
+                .ok();
+        }
+        self.tell_popup();
         popup::open(window, place, &region)
     }
 
@@ -884,6 +943,7 @@ impl App {
         if let Some(w) = self.popup_window {
             window::hide(w);
         }
+        self.tell_popup();
         self.show_looks();
     }
 
@@ -902,6 +962,7 @@ impl App {
         if let Err(e) = window::put(window, place, &region) {
             tracing::error!("the menu could not be moved: {e}");
         }
+        self.tell_popup();
     }
 
     fn popup_input(&mut self, input: popup::Input) {
@@ -966,6 +1027,7 @@ impl App {
         {
             tracing::error!("the menu is not right: {e}");
         }
+        self.tell_popup();
         if let Some(c) = chosen {
             self.choose(c);
         }
