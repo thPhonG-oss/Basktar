@@ -68,6 +68,7 @@ Others considered:
 **Status: proposed.** `windows`, `serde`, `toml`, `tracing`, `tracing-subscriber`. Anything else needs a reason here.
 
 - `toml_edit` (added 2026-12-30): pinning an app changes the settings file, and must keep the comments a person wrote in it. `toml` cannot do that.
+- `windows-core` (named 2026-12-30): already part of `windows`. The code generated for our own COM objects, needed for screen readers, refers to it by name.
 
 ## TD-7: Screen space
 

@@ -1,5 +1,5 @@
 # Captures the bar with one app closed, one running, one minimized and one in front, over our own backdrop.
-param([string]$Ground = 'ember', [int]$Dpi = 96, [int]$Zoom = 4)
+param([string]$Ground = 'ember', [int]$Dpi = 96, [int]$Zoom = 4, [switch]$Keyboard)
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $out = "$PSScriptRoot\..\..\target\look"; [void](New-Item -ItemType Directory -Force $out)
@@ -14,6 +14,7 @@ try {
   $form.Bounds = New-Object Drawing.Rectangle $b.X, ($b.Bottom - 260), $b.Width, 260
   $form.BackgroundImage = [Drawing.Image]::FromFile([IO.Path]::GetFullPath("$PSScriptRoot\..\..\docs\design\wallpapers\$Ground.jpg")); $form.Show(); [Windows.Forms.Application]::DoEvents()
   $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'row ' } 4000); Start-Sleep -Milliseconds 900
+  if ($Keyboard) { [W]::Hold(0x12); [W]::Key(0x42); [W]::Release(0x12); Start-Sleep -Milliseconds 200; if ([W]::GetForegroundWindow() -ne (Get-Bar)) { throw 'the bar did not get the keyboard' }; [W]::Key(0x27); Start-Sleep -Milliseconds 300 }
   "state: $(((Get-Log) -match 'row ')[-1] -replace '.*row ')"
   $r = [W]::Rect((Get-Bar)); [W]::Under($form.Handle, (Get-Bar)); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150
   $shot = New-Object Drawing.Bitmap ($r.w + 28), ($r.h + 14); $c = [Drawing.Graphics]::FromImage($shot); $c.CopyFromScreen($r.l - 14, $r.t - 14, 0, 0, $shot.Size); $c.Dispose()

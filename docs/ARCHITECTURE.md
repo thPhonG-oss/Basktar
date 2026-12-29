@@ -109,6 +109,12 @@ Menus and window lists share one window, made when first needed. It takes the fo
 
 The name of an app has a small window of its own that never takes the focus.
 
+## Keyboard and screen readers
+
+`Alt + B` is a registered hotkey. It gives the bar the keyboard on purpose, with `SetForegroundWindow`; a click still never does. While the bar or its menu has the keyboard, "the window in front" means the one from before. When the bar lets go, it gives the keyboard back.
+
+Screen readers use UI Automation (`platform/access.rs`). The bar is a toolbar with a button per key, a menu is a menu with its commands. Their questions can come at any moment, so they are answered from a copy that `App` updates; what they ask for arrives as an ordinary event. The provider hangs on the window as a property, because the window procedure cannot reach `App`.
+
 ## Monitors and DPI
 
 - Coordinates are physical pixels. Design tokens are 96-DPI units, multiplied by the monitor's scale at the edge of `ui`.
