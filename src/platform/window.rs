@@ -115,6 +115,16 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
         }
         WM_CAPTURECHANGED => send_mouse(h, Mouse::Cancel, LPARAM(0)),
+        WM_TIMECHANGE => Sender::new(h).send(Event::TimeChanged),
+        WM_SETTINGCHANGE => Sender::new(h).send(Event::SettingChanged),
+        WM_POWERBROADCAST => {
+            match w.0 as u32 {
+                PBT_POWERSETTINGCHANGE => Sender::new(h).send(Event::BatteryChanged),
+                PBT_APMRESUMEAUTOMATIC => Sender::new(h).send(Event::TimeChanged),
+                _ => {}
+            }
+            return LRESULT(1);
+        }
         WM_TIMER => {
             // Every timer is one-shot. SAFETY: our own window and timer.
             if let Err(e) = unsafe { KillTimer(Some(h), w.0) } {

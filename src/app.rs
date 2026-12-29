@@ -7,7 +7,7 @@ use crate::{
         appbar::{self, AppBar},
         icons, launch,
         monitor::{self, Monitor},
-        status,
+        status::{self, BatteryNotice},
         taskbar::Guard,
         window::{self, Mouse, Sender},
     },
@@ -15,7 +15,7 @@ use crate::{
         layout::{Layout, RectI},
         raster,
         scene::{Scene, gfx::Gfx},
-        tokens,
+        tokens::{self, Palette},
     },
 };
 use std::{ops::ControlFlow, path::PathBuf};
@@ -38,6 +38,10 @@ pub enum Event {
         on: bool,
     },
     ShellRestarted,
+    TimeChanged,
+    BatteryChanged,
+    /// Some Windows setting. There is no telling which.
+    SettingChanged,
     /// A Windows taskbar moved. Holds its window handle.
     TaskbarMoved(isize),
     Timer(usize),
@@ -61,6 +65,7 @@ pub enum Event {
 }
 
 const TIMER_SETTLE: usize = 1;
+const TIMER_MINUTE: usize = 2;
 /// Plus the key. One timer for each light.
 const TIMER_LIGHT: usize = 1000;
 /// How long a clicked app may take to open before its light goes out.
@@ -74,11 +79,19 @@ const SETTLE_MS: u32 = 300;
 struct View {
     monitor: Monitor,
     layout: Layout,
+    style: Style,
     scene: Scene,
     /// The visible part of the window.
     region: Vec<RectI>,
     /// Which keys show an icon or its stand-in.
     dressed: Vec<bool>,
+}
+
+/// What the bar takes from Windows settings.
+#[derive(Clone, Copy, PartialEq)]
+struct Style {
+    palette: Palette,
+    animate: bool,
 }
 
 pub struct App {
@@ -90,6 +103,7 @@ pub struct App {
     /// The strip on the screen edge. Only when the Windows taskbar hides itself.
     edge: Option<HWND>,
     guard: Option<Guard>,
+    _battery: Option<BatteryNotice>,
     /// Something covers the whole monitor, so the bar stays out of the way.
     full_screen: bool,
     pointer: Pointer,
@@ -109,6 +123,9 @@ impl App {
             space: None,
             edge,
             guard: None,
+            _battery: BatteryNotice::new(bar)
+                .inspect_err(|e| tracing::error!("the battery level will not be updated: {e}"))
+                .ok(),
             full_screen: false,
             pointer: Pointer::default(),
             generation: 0,
@@ -148,6 +165,14 @@ impl App {
                     g.taskbar_moved(taskbar);
                 }
             }
+            Event::Timer(TIMER_MINUTE) | Event::TimeChanged => self.show_clock(),
+            Event::BatteryChanged => self.show_battery(),
+            Event::SettingChanged => {
+                self.show_clock();
+                if self.view.as_ref().is_some_and(|v| v.style != self.style()) {
+                    window::after(self.bar, TIMER_SETTLE, SETTLE_MS);
+                }
+            }
             Event::Timer(TIMER_SETTLE) => {
                 if let Err(e) = self.settle() {
                     return ControlFlow::Break(Err(e));
@@ -173,6 +198,27 @@ impl App {
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
+    }
+
+    fn style(&self) -> Style {
+        Style {
+            palette: tokens::palette(self.config.scene, status::windows_is_light()),
+            animate: status::animations_on(),
+        }
+    }
+
+    /// Shows the time and wakes up again when it changes.
+    fn show_clock(&mut self) {
+        let (text, ms) = status::clock();
+        tracing::debug!("clock {text}");
+        self.draw(|s, g| s.set_clock(g, &text));
+        window::after(self.bar, TIMER_MINUTE, ms);
+    }
+
+    fn show_battery(&mut self) {
+        let level = status::battery();
+        tracing::debug!("battery {}", level.map_or("none".into(), |p| format!("{p}%")));
+        self.draw(|s, g| s.set_battery(g, level));
     }
 
     /// Reserves space and puts the bar on it.
@@ -268,7 +314,8 @@ impl App {
     /// After the displays stopped changing. Moving the bar can itself report a change, so do nothing if all is well.
     fn settle(&mut self) -> Result<()> {
         let now = self.wanted_monitor();
-        if now.is_some() && now == self.view.as_ref().map(|v| v.monitor.clone()) {
+        let style = self.style();
+        if self.view.as_ref().is_some_and(|v| Some(&v.monitor) == now.as_ref() && v.style == style) {
             self.reveal();
             return Ok(());
         }
@@ -310,8 +357,8 @@ impl App {
             tracing::warn!("{left_out} pinned apps do not fit on this monitor");
         }
         let shape = raster::bar(&layout);
-        let palette = tokens::palette(self.config.scene, status::windows_is_light());
-        let scene = Scene::new(&self.gfx, self.bar, &layout, &shape, &palette, status::animations_on())?;
+        let style = self.style();
+        let scene = Scene::new(&self.gfx, self.bar, &layout, &shape, &style.palette, style.animate)?;
         self.generation += 1;
         let pins = self.config.pinned[..layout.keys.len()].to_vec();
         icons::load(pins, layout.icon, self.icon_cache.clone(), self.generation, Sender::new(self.bar));
@@ -320,8 +367,11 @@ impl App {
             dressed: vec![false; layout.keys.len()],
             region: raster::region(&shape),
             layout,
+            style,
             scene,
         });
+        self.show_clock();
+        self.show_battery();
         self.place();
         self.reveal();
         Ok(())

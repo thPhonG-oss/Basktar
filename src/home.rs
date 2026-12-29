@@ -50,7 +50,14 @@ fn open_log(dir: &Path) -> io::Result<File> {
 
 pub fn start_log(home: &Home) -> io::Result<()> {
     let file = open_log(&home.data)?;
-    tracing_subscriber::fmt().with_writer(Mutex::new(file)).with_ansi(false).with_target(false).init();
+    // FRAME_LOG=debug also logs what changes all the time, such as the clock.
+    let level = std::env::var("FRAME_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(tracing::Level::INFO);
+    tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_ansi(false)
+        .with_max_level(level)
+        .with_target(false)
+        .init();
     // Release builds abort on a panic, so this is the only trace one leaves.
     std::panic::set_hook(Box::new(|info| tracing::error!("panic: {info}")));
     Ok(())

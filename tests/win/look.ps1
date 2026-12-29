@@ -23,6 +23,10 @@ try {
     [void](Wait-Until { (Get-Log) -match 'icons_ms' } 1500)
     $r = [W]::Rect((Get-Bar))
     if ($HoverKey -ge 0) { $k = $Dpi / 96; [W]::Go([int]($r.l + (116 + 54 * $HoverKey + 24) * $k), $r.b - [int](28 * $k)); Start-Sleep -Milliseconds 300 }
+    # Reserving space makes Windows rearrange other windows, so put the backdrop back directly under the bar.
+    [W]::Under($form.Handle, (Get-Bar)); [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 120
+    $strange = foreach ($x in ($r.l - 10), $r.l, (($r.l + $r.r) / 2), $r.r, ($r.r + 10)) { foreach ($y in ($r.t - 12), ($r.t - 3)) { $at = [W]::At([int]$x, $y); if ($at -notlike 'WindowsForms*' -and $at -ne 'FrameBar') { $at } } }
+    if ($strange) { Check "only our own windows in the picture of $g" $false ($strange -join ' '); Stop-Frame; [void]$p.WaitForExit(3000); continue }
     $pad = 14; $w = $r.w + 2 * $pad; $h = $r.h + $pad
     $shot = New-Object Drawing.Bitmap $w, $h; $c = [Drawing.Graphics]::FromImage($shot)
     $c.CopyFromScreen($r.l - $pad, $r.t - $pad, 0, 0, $shot.Size); $c.Dispose()

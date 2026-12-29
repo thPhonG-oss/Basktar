@@ -26,9 +26,18 @@ const MISSING: f32 = 0.4;
 /// Dropping it takes everything off the window. A window can have only one, so drop the old one first.
 pub struct Scene {
     keys: Vec<Key>,
+    children: VisualCollection,
+    clock: Side,
+    battery: Side,
     scale: f32,
     animate: bool,
     _target: DesktopWindowTarget,
+}
+
+/// A group beside the keys, replaced as a whole when it changes.
+struct Side {
+    at: RectI,
+    shown: Option<ContainerVisual>,
 }
 
 struct Key {
@@ -76,7 +85,43 @@ impl Scene {
             let icon_at = RectI { x: icon.x - k.x, y: icon.y - k.y, ..icon };
             keys.push(Key { all, home: *k, hover, light, look: Look::Normal, dimmed: false, icon_at, icon: None });
         }
-        Ok(Self { keys, scale: l.scale, animate, _target: target })
+        let side = |at| Side { at, shown: None };
+        Ok(Self {
+            keys,
+            clock: side(l.left),
+            battery: side(l.right),
+            children,
+            scale: l.scale,
+            animate,
+            _target: target,
+        })
+    }
+
+    /// Left aligned.
+    pub fn set_clock(&mut self, g: &Gfx, text: &str) -> Result<()> {
+        let t = g.text(text, SIDE_TEXT * self.scale, 600, SIDE_TRACKING)?;
+        let group = g.compositor.CreateContainerVisual()?;
+        let v = g.sprite(&t.brush, t.w, t.h)?;
+        v.SetOffset(at(0, (self.clock.at.h - t.h) / 2))?;
+        group.Children()?.InsertAtTop(&v)?;
+        self.clock.replace(&self.children, Some(group))
+    }
+
+    /// Right aligned: the glyph, then the number. Nothing without a battery.
+    pub fn set_battery(&mut self, g: &Gfx, percent: Option<u8>) -> Result<()> {
+        let Some(percent) = percent else { return self.battery.replace(&self.children, None) };
+        let t = g.text(&format!("{percent}%"), SIDE_TEXT * self.scale, 600, SIDE_TRACKING)?;
+        let glyph = raster::battery(self.scale, percent);
+        let group = g.compositor.CreateContainerVisual()?;
+        let (w, h) = (self.battery.at.w, self.battery.at.h);
+        let number = g.sprite(&t.brush, t.w, t.h)?;
+        number.SetOffset(at(w - t.w, (h - t.h) / 2))?;
+        group.Children()?.InsertAtTop(&number)?;
+        let picture = g.sprite(&g.image(&glyph)?, glyph.w, glyph.h)?;
+        let gap = (6.0 * self.scale).round() as i32;
+        picture.SetOffset(at(w - t.w - gap - glyph.w, (h - glyph.h) / 2))?;
+        group.Children()?.InsertAtTop(&picture)?;
+        self.battery.replace(&self.children, Some(group))
     }
 
     /// `bits` is premultiplied BGRA of exactly the icon's size.
@@ -146,6 +191,23 @@ fn fade(g: &Gfx, v: &SpriteVisual, to: f32, ms: u64, animate: bool) -> Result<()
     a.InsertKeyFrameWithEasingFunction(1.0, to, &g.ease)?;
     a.SetDuration(std::time::Duration::from_millis(ms).try_into().map_err(|_| Error::from(E_INVALIDARG))?)?;
     v.StartAnimation(h!("Opacity"), &a)
+}
+
+/// Type style `body` at the weight of the clock.
+const SIDE_TEXT: f32 = 14.0;
+const SIDE_TRACKING: f32 = -0.006;
+
+impl Side {
+    fn replace(&mut self, children: &VisualCollection, new: Option<ContainerVisual>) -> Result<()> {
+        if let Some(v) = &new {
+            v.SetOffset(at(self.at.x, self.at.y))?;
+            children.InsertAtTop(v)?;
+        }
+        match std::mem::replace(&mut self.shown, new) {
+            Some(old) => children.Remove(&old),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Key {
