@@ -1,9 +1,9 @@
 //! Owns everything and routes events. Runs only on the UI thread.
 use crate::{
-    config::{Config, Pin},
+    config::Config,
     home::Home,
     model::{
-        apps::{Action, Apps, Change, Light, Window, WindowId},
+        apps::{Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
         pointer::{Input, Pointer},
     },
     platform::{
@@ -86,10 +86,13 @@ const TIMER_SPACE: usize = 3;
 const SPACE_MS: u32 = 50;
 const TIMER_LAUNCH: usize = 4;
 const TIMER_ROW: usize = 5;
+const TIMER_SWEEP: usize = 6;
 /// How long a clicked app may take to open before its light goes out.
 const LAUNCH_MS: u32 = 8000;
 /// Windows that come and go faster than this never change the row.
 const ROW_MS: u32 = 30;
+/// How long the key of an app without windows waits for the next one, as after a splash screen.
+const SWEEP_MS: u32 = 400;
 /// Height of the strip that keeps the mouse off the hidden Windows taskbar.
 const EDGE: f32 = 2.0;
 /// Displays arrive one message at a time. Wait until they stop.
@@ -103,15 +106,14 @@ struct View {
     scene: Scene,
     /// The visible part of the window.
     region: Vec<RectI>,
-    /// The app on each key.
-    pins: Vec<Pin>,
+    keys: Vec<Key>,
     /// More apps are open than fit.
     full: bool,
 }
 
 /// An app that was clicked and has not shown a window yet.
 struct Launching {
-    path: String,
+    key: KeyId,
     until: Instant,
     /// What was in front at the click. If something else is by now, the person has moved on.
     front: Option<WindowId>,
@@ -247,8 +249,13 @@ impl App {
             }
             Event::Timer(TIMER_ROW) => {
                 self.row_due = false;
-                if let Err(e) = self.show_row() {
-                    tracing::error!("the keys were not redrawn: {e}");
+                if let Err(e) = self.show_row().or_else(|e| self.start_over(e)) {
+                    return ControlFlow::Break(Err(e));
+                }
+            }
+            Event::Timer(TIMER_SWEEP) => {
+                if self.apps.sweep() {
+                    self.redo_row();
                 }
             }
             Event::Mouse { kind, x, y, at, extra } => self.mouse(kind, x, y, at, extra),
@@ -355,6 +362,8 @@ impl App {
             Notice::Named(id) if self.apps.key_of(id).is_none() => {
                 windows::describe(id).is_some_and(|w| self.opened(w))
             }
+            // The frame of a store app can show up before the app inside it is known.
+            Notice::Named(id) if self.is_bare_frame(id) => windows::describe(id).is_some_and(|w| self.opened(w)),
             Notice::Named(_) => return,
             Notice::Gone(id) => self.apps.on(Change::Closed(id)),
             Notice::Minimized(id, on) => self.apps.on(Change::Minimized(id, on)),
@@ -366,18 +375,37 @@ impl App {
                 self.apps.on(Change::Front(Some(front))) || changed
             }
         };
-        if changed && !self.row_due {
+        if self.apps.has_empty() {
+            window::after(self.bar, TIMER_SWEEP, SWEEP_MS);
+        }
+        if changed {
+            self.redo_row();
+        }
+        self.show_lights();
+    }
+
+    /// Redraws the row soon, once for all changes that come together.
+    fn redo_row(&mut self) {
+        if !self.row_due {
             self.row_due = true;
             window::after(self.bar, TIMER_ROW, ROW_MS);
         }
-        self.show_lights();
+    }
+
+    fn is_bare_frame(&self, id: WindowId) -> bool {
+        let key = self.apps.key_of(id).and_then(|k| self.apps.keys().nth(k));
+        key.is_some_and(|k| k.pin.path.to_lowercase().ends_with("applicationframehost.exe"))
     }
 
     fn opened(&mut self, w: Window) -> bool {
         let (id, known) = (w.id, self.apps.key_of(w.id).is_some());
         let changed = self.apps.on(Change::Opened(w));
-        let app = self.apps.key_of(id).and_then(|k| self.apps.keys().nth(k));
-        let waiting = app.and_then(|a| self.launching.iter().position(|l| !known && l.path == a.path));
+        let Some(key) = self.apps.key_of(id).and_then(|k| self.apps.keys().nth(k)).cloned() else { return changed };
+        // It runs, however it was started. A failed attempt before no longer matters.
+        if self.failed.remove(&key.pin.path) {
+            self.dim();
+        }
+        let waiting = self.launching.iter().position(|l| !known && l.key == key.id);
         if let Some(i) = waiting {
             let l = self.launching.remove(i);
             // Windows leaves an app behind if the mouse was clicked again since, as in a double click.
@@ -389,13 +417,13 @@ impl App {
         changed
     }
 
-    fn launch(&mut self, path: String) {
-        self.launching.retain(|l| l.path != path);
+    fn launch(&mut self, key: &Key) {
+        self.launching.retain(|l| l.key != key.id);
         let until = Instant::now() + Duration::from_millis(LAUNCH_MS.into());
-        self.launching.push(Launching { path: path.clone(), until, front: windows::front().map(windows::main_of) });
+        self.launching.push(Launching { key: key.id, until, front: windows::front().map(windows::main_of) });
         self.show_lights();
         self.wait_for_launches();
-        launch::start(path, Sender::new(self.bar));
+        launch::start(key.pin.path.clone(), Sender::new(self.bar));
     }
 
     fn wait_for_launches(&self) {
@@ -410,10 +438,10 @@ impl App {
             Outcome::Started => {
                 self.failed.remove(path);
             }
-            Outcome::Cancelled => self.launching.retain(|l| l.path != path),
+            Outcome::Cancelled => self.forget_launch(path),
             Outcome::Failed(e) => {
                 tracing::warn!("{path} did not launch: {e}");
-                self.launching.retain(|l| l.path != path);
+                self.forget_launch(path);
                 self.failed.insert(path.to_owned());
             }
         }
@@ -421,10 +449,18 @@ impl App {
         self.show_lights();
     }
 
+    fn forget_launch(&mut self, path: &str) {
+        let of_path: Vec<KeyId> = self.apps.keys().filter(|k| k.pin.path == path).map(|k| k.id).collect();
+        self.launching.retain(|l| !of_path.contains(&l.key));
+    }
+
+    /// Dims the keys that would do nothing: the app is missing or did not start, and is not running either.
     fn dim(&mut self) {
         let Some(v) = &mut self.view else { return };
-        for (key, pin) in v.pins.iter().enumerate() {
-            let off = self.failed.contains(&pin.path) || matches!(self.icons.get(&pin.path), Some(None));
+        for (key, k) in v.keys.iter().enumerate() {
+            let useless = self.failed.contains(&k.pin.path) || matches!(self.icons.get(&k.pin.path), Some(None));
+            let running = self.apps.position(k.id).is_some_and(|i| self.apps.light(i) != Light::Off);
+            let off = useless && !running;
             if let Err(e) = v.scene.set_dimmed(key, off) {
                 tracing::error!("key {key} not drawn: {e}");
             }
@@ -435,11 +471,11 @@ impl App {
     fn show_lights(&mut self) {
         // The row may be about to change. Then the lights belong to other keys, and are set with the new row.
         let Some(v) = self.view.as_mut().filter(|_| !self.row_due) else { return };
-        let light = |(key, pin): (usize, &Pin)| match self.apps.light(key) {
-            Light::Off if self.launching.iter().any(|l| l.path == pin.path) => Light::Running,
+        let light = |k: &Key| match self.apps.position(k.id).map_or(Light::Off, |i| self.apps.light(i)) {
+            Light::Off if self.launching.iter().any(|l| l.key == k.id) => Light::Running,
             other => other,
         };
-        let lights: Vec<Light> = v.pins.iter().enumerate().map(light).collect();
+        let lights: Vec<Light> = v.keys.iter().map(light).collect();
         let active = lights.iter().position(|l| *l == Light::Active);
         let letters = |l: &Light| match l {
             Light::Off => 'o',
@@ -478,15 +514,18 @@ impl App {
         );
         self.show_looks();
         // While the row is about to change, the model is ahead of what the person sees. Go by what they see.
-        let path = clicked.and_then(|key| self.view.as_ref()?.pins.get(key)).map(|p| p.path.clone());
-        let Some(path) = path else { return };
-        // What a click does depends on what is in front, so ask once more.
+        let Some(key) = clicked.and_then(|k| self.view.as_ref()?.keys.get(k)).cloned() else { return };
+        // What a click does depends on what is open and in front, so make sure of both.
+        let dead: Vec<WindowId> = self.apps.windows().filter(|w| !windows::exists(*w)).collect();
+        for w in dead {
+            self.window(Notice::Gone(w));
+        }
         self.apps.on(Change::Front(windows::front().map(windows::main_of)));
-        let action = self.apps.keys().position(|p| p.path == path).map_or(Action::Launch, |key| self.apps.click(key));
+        let action = self.apps.position(key.id).map_or(Action::Launch, |i| self.apps.click(i));
         match action {
             Action::Raise(id) if !extra => windows::raise(id),
             Action::Minimize(id) if !extra => windows::minimize(id),
-            _ => self.launch(path),
+            _ => self.launch(&key),
         }
     }
 
@@ -511,7 +550,8 @@ impl App {
     /// Puts icons on the keys: those of one app, or all that are here.
     fn dress(&mut self, only: Option<&str>) {
         let Some(v) = &mut self.view else { return };
-        for (key, pin) in v.pins.iter().enumerate().filter(|(_, p)| only.is_none_or(|o| o == p.path)) {
+        for (key, k) in v.keys.iter().enumerate().filter(|(_, k)| only.is_none_or(|o| o == k.pin.path)) {
+            let pin = &k.pin;
             let done = match self.icons.get(&pin.path) {
                 Some(Some(bits)) => v.scene.set_icon(&self.gfx, key, bits.clone()),
                 Some(None) => v.scene.set_missing(&self.gfx, key, &pin.name),
@@ -521,7 +561,7 @@ impl App {
                 tracing::error!("icon {key} not shown: {e}");
             }
         }
-        if !self.icons_ready && v.pins.iter().all(|p| self.icons.contains_key(&p.path)) {
+        if !self.icons_ready && v.keys.iter().all(|k| self.icons.contains_key(&k.pin.path)) {
             self.icons_ready = true;
             tracing::info!("icons_ms={}", status::age_ms());
         }
@@ -539,14 +579,16 @@ impl App {
             self.reveal();
             return Ok(());
         }
-        self.rebuild().or_else(|e| {
-            // The device may be lost. Start over once; if that fails too, give up and let the caller clean up.
-            tracing::error!("drawing failed, starting over: {e}");
-            self.view = None;
-            self.canvas = None;
-            self.gfx = Gfx::new()?;
-            self.rebuild()
-        })
+        self.rebuild().or_else(|e| self.start_over(e))
+    }
+
+    /// The drawing device may be lost. Makes a new one and draws once more; if that fails too, the caller gives up.
+    fn start_over(&mut self, e: ::windows::core::Error) -> Result<()> {
+        tracing::error!("drawing failed, starting over: {e}");
+        self.view = None;
+        self.canvas = None;
+        self.gfx = Gfx::new()?;
+        self.rebuild()
     }
 
     /// Draws the bar for the monitors as they are now. Without any monitor it stays hidden until one appears.
@@ -582,8 +624,8 @@ impl App {
     fn show_row(&mut self) -> Result<()> {
         let Some(v) = &self.view else { return Ok(()) };
         // More apps than fit are left out, so compare only what is shown.
-        let same = self.apps.keys().take(v.pins.len()).eq(v.pins.iter().cloned())
-            && (v.full || self.apps.keys().count() == v.pins.len());
+        let same = self.apps.keys().take(v.keys.len()).eq(v.keys.iter())
+            && (v.full || self.apps.keys().count() == v.keys.len());
         if !same {
             let monitor = v.monitor.clone();
             self.pointer = Pointer::default();
@@ -598,20 +640,20 @@ impl App {
     fn compose(&mut self, monitor: Monitor) -> Result<()> {
         let scale = monitor.scale();
         let metrics = tokens::metrics(self.config.size, monitor.height() as f32 / scale);
-        let mut pins: Vec<Pin> = self.apps.keys().collect();
-        let layout = Layout::new(monitor.width(), scale, metrics, pins.len());
-        let left_out = pins.len() - layout.keys.len();
+        let mut keys: Vec<Key> = self.apps.keys().cloned().collect();
+        let layout = Layout::new(monitor.width(), scale, metrics, keys.len());
+        let left_out = keys.len() - layout.keys.len();
         if left_out > 0 {
             tracing::warn!("{left_out} apps do not fit on this monitor");
         }
-        pins.truncate(layout.keys.len());
+        keys.truncate(layout.keys.len());
         if self.icons_px != layout.icon {
             self.icons.clear();
             self.icons_asked.clear();
             self.icons_px = layout.icon;
         }
         let missing: Vec<String> =
-            pins.iter().map(|p| p.path.clone()).filter(|p| self.icons_asked.insert(p.clone())).collect();
+            keys.iter().map(|k| k.pin.path.clone()).filter(|p| self.icons_asked.insert(p.clone())).collect();
 
         let shape = raster::bar(&layout);
         let style = self.style();
@@ -621,7 +663,7 @@ impl App {
         let Some(canvas) = &self.canvas else { return Ok(()) };
         let scene = Scene::new(&self.gfx, canvas, &layout, &shape, &style.palette)?;
         let region = raster::region(&shape);
-        self.view = Some(View { monitor, layout, style, scene, region, pins, full: left_out > 0 });
+        self.view = Some(View { monitor, layout, style, scene, region, keys, full: left_out > 0 });
         self.row_due = false;
         self.dress(None);
         self.dim();

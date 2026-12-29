@@ -111,20 +111,24 @@ pub fn snapshot() -> Vec<Window> {
     all.into_iter().rev().filter_map(describe).collect()
 }
 
-/// None unless a person could switch to it. Never waits for the other app.
-pub fn describe(id: WindowId) -> Option<Window> {
-    let h = HWND(id.0 as _);
+fn is_switchable(h: HWND) -> bool {
     if !is_visible_root(h) || is_cloaked(h) {
-        return None;
+        return false;
     }
     // SAFETY: plain queries; a stale handle only makes them fail.
     unsafe {
         let style = WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32);
         let owned = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
         let side = style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE) || owned;
-        if (side && !style.contains(WS_EX_APPWINDOW)) || GetWindowTextLengthW(h) == 0 {
-            return None;
-        }
+        (!side || style.contains(WS_EX_APPWINDOW)) && GetWindowTextLengthW(h) > 0
+    }
+}
+
+/// None unless a person could switch to it. Never waits for the other app.
+pub fn describe(id: WindowId) -> Option<Window> {
+    let h = HWND(id.0 as _);
+    if !is_switchable(h) {
+        return None;
     }
     let process = process_of(h);
     if process == std::process::id() {
@@ -138,12 +142,15 @@ pub fn describe(id: WindowId) -> Option<Window> {
             (app, path) = program(process_of(inside));
         }
     }
-    let ids: Vec<String> = own_id(h).into_iter().chain(app).chain(path.clone()).collect();
-    let packaged = ids.iter().find(|i| i.contains('!')).map(|i| format!(r"shell:AppsFolder\{i}"));
+    let apps: Vec<String> = own_id(h).into_iter().chain(app).collect();
+    // These are not started by their program file: that would open the browser, or nothing.
+    let by_id = apps.iter().find(|i| i.contains('!') || i.contains("_crx_"));
+    let by_id = by_id.map(|i| format!(r"shell:AppsFolder\{i}"));
+    let ids = apps.into_iter().chain(path.clone()).collect();
     let name = path.as_deref().and_then(|p| Path::new(p).file_stem()).unwrap_or_default().to_string_lossy().into();
     // SAFETY: as above.
     let minimized = unsafe { IsIconic(h) }.as_bool();
-    Some(Window { id, ids, name, path: packaged.or(path)?, minimized })
+    Some(Window { id, ids, name, path: by_id.or(path)?, minimized })
 }
 
 /// The window in front.
@@ -155,9 +162,24 @@ pub fn front() -> Option<WindowId> {
 
 /// The window that a dialog belongs to, or the window itself.
 pub fn main_of(id: WindowId) -> WindowId {
-    // SAFETY: a stale handle only gives a null ancestor.
-    let h = unsafe { GetAncestor(HWND(id.0 as _), GA_ROOTOWNER) };
-    if h.is_invalid() { id } else { WindowId(h.0 as isize) }
+    let mut h = HWND(id.0 as _);
+    // Owners can own each other in a chain. The limit only guards against a loop.
+    for _ in 0..16 {
+        if is_switchable(h) {
+            return WindowId(h.0 as isize);
+        }
+        // SAFETY: a stale handle only gives an error.
+        match unsafe { GetWindow(h, GW_OWNER) } {
+            Ok(owner) if !owner.is_invalid() => h = owner,
+            _ => break,
+        }
+    }
+    id
+}
+
+pub fn exists(id: WindowId) -> bool {
+    // SAFETY: made for handles that may be stale.
+    unsafe { IsWindow(Some(HWND(id.0 as _))) }.as_bool()
 }
 
 /// Brings a window forward, and restores it if it is minimized. Windows allows that right after a click on the bar.

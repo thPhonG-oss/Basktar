@@ -45,8 +45,19 @@ pub enum Action {
     Minimize(WindowId),
 }
 
+/// Tells keys apart. Two apps can share a program file, such as a browser and a web app installed from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyId(usize);
+
+/// What one key stands for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Key {
+    pub id: KeyId,
+    pub pin: Pin,
+}
+
 struct App {
-    pin: Pin,
+    key: Key,
     pinned: bool,
     /// Lower case.
     ids: Vec<String>,
@@ -59,6 +70,8 @@ pub struct Apps {
     list: Vec<App>,
     front: Option<WindowId>,
     minimized: HashSet<WindowId>,
+    /// For the next key.
+    next: usize,
 }
 
 const APPS_FOLDER: &str = r"shell:appsfolder\";
@@ -76,6 +89,10 @@ fn grouping(ids: &[String]) -> Vec<String> {
 }
 
 impl App {
+    fn is_empty(&self) -> bool {
+        !self.pinned && self.windows.is_empty()
+    }
+
     fn is(&self, ids: &[String]) -> bool {
         ids.iter().any(|i| self.ids.contains(i))
     }
@@ -89,13 +106,18 @@ impl Apps {
             let own = path.strip_prefix(APPS_FOLDER).unwrap_or(&path).to_owned();
             let target = targets.get(i).cloned().flatten().map(|t| t.to_lowercase());
             App {
-                pin: pin.clone(),
+                key: Key { id: KeyId(i), pin: pin.clone() },
                 pinned: true,
                 ids: [Some(own), target].into_iter().flatten().collect(),
                 windows: vec![],
             }
         };
-        Self { list: pins.iter().enumerate().map(app).collect(), front: None, minimized: HashSet::new() }
+        Self {
+            list: pins.iter().enumerate().map(app).collect(),
+            front: None,
+            minimized: HashSet::new(),
+            next: pins.len(),
+        }
     }
 
     /// Returns whether a key came or went.
@@ -112,15 +134,17 @@ impl Apps {
                 if old.is_some_and(|a| self.list[a].is(&ids)) {
                     return false;
                 }
-                let gone = old.is_some() && self.remove(w.id);
+                self.remove(w.id);
                 match self.list.iter_mut().find(|a| a.is(&ids)) {
                     Some(a) => {
                         a.windows.push(w.id);
-                        gone
+                        false
                     }
                     None => {
                         let pin = Pin { name: w.name, path: w.path };
-                        self.list.push(App { pin, pinned: false, ids, windows: vec![w.id] });
+                        let key = Key { id: KeyId(self.next), pin };
+                        self.next += 1;
+                        self.list.push(App { key, pinned: false, ids, windows: vec![w.id] });
                         true
                     }
                 }
@@ -130,7 +154,8 @@ impl Apps {
                 if self.front == Some(id) {
                     self.front = None;
                 }
-                self.remove(id)
+                self.remove(id);
+                false
             }
             Change::Front(id) => {
                 self.front = id;
@@ -152,9 +177,31 @@ impl Apps {
         }
     }
 
-    /// Name and launch path of each key: the pinned apps, then the others, oldest first.
-    pub fn keys(&self) -> impl Iterator<Item = Pin> + '_ {
-        self.list.iter().map(|a| a.pin.clone())
+    /// The pinned apps, then the others, oldest first.
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.list.iter().map(|a| &a.key)
+    }
+
+    pub fn position(&self, id: KeyId) -> Option<usize> {
+        self.list.iter().position(|a| a.key.id == id)
+    }
+
+    /// Whether an app that is not pinned has no window left. Its key waits a moment, because a splash screen closes
+    /// before the window it announced opens.
+    pub fn has_empty(&self) -> bool {
+        self.list.iter().any(App::is_empty)
+    }
+
+    /// Takes the empty keys away. Returns whether there were any.
+    pub fn sweep(&mut self) -> bool {
+        let before = self.list.len();
+        self.list.retain(|a| !a.is_empty());
+        self.list.len() < before
+    }
+
+    /// Every window on a key.
+    pub fn windows(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.list.iter().flat_map(|a| a.windows.iter().copied())
     }
 
     pub fn light(&self, key: usize) -> Light {
@@ -190,15 +237,10 @@ impl Apps {
         self.list.iter().position(|a| a.windows.contains(&id))
     }
 
-    /// Forgets a window. Returns whether its key went with it.
-    fn remove(&mut self, id: WindowId) -> bool {
-        let Some(a) = self.app_of(id) else { return false };
-        self.list[a].windows.retain(|w| *w != id);
-        let gone = !self.list[a].pinned && self.list[a].windows.is_empty();
-        if gone {
-            self.list.remove(a);
+    fn remove(&mut self, id: WindowId) {
+        for a in &mut self.list {
+            a.windows.retain(|w| *w != id);
         }
-        gone
     }
 }
 
@@ -245,7 +287,7 @@ mod tests {
     }
 
     fn names(a: &Apps) -> Vec<String> {
-        a.keys().map(|k| k.name).collect()
+        a.keys().map(|k| k.pin.name.clone()).collect()
     }
 
     const PINNED: [&str; 4] = ["File Explorer", "Firefox", "Edge", "Terminal"];
@@ -291,9 +333,41 @@ mod tests {
         let mut a = bar();
         open(&mut a, 1, &[r"C:\b.exe"]);
         open(&mut a, 2, &[r"C:\b.exe"]);
-        assert!(!a.on(Change::Closed(WindowId(1))));
-        assert!(a.on(Change::Closed(WindowId(2))));
+        a.on(Change::Closed(WindowId(1)));
+        assert!(!a.has_empty() && !a.sweep());
+        a.on(Change::Closed(WindowId(2)));
+        assert!(a.has_empty() && a.sweep() && !a.has_empty());
         assert_eq!(names(&a), PINNED);
+    }
+
+    #[test]
+    fn a_splash_screen_keeps_the_place_for_the_window_after_it() {
+        let mut a = bar();
+        open(&mut a, 1, &[r"C:\slow.exe"]);
+        open(&mut a, 2, &[r"C:\other.exe"]);
+        assert!(!a.on(Change::Closed(WindowId(1))), "the key waits a moment");
+        assert_eq!((a.light(4), a.click(4)), (Light::Off, Action::Launch));
+        assert!(!open(&mut a, 3, &[r"C:\slow.exe"]));
+        assert!(!a.sweep());
+        assert_eq!((names(&a)[4..].to_vec(), a.light(4)), (vec!["App 1".into(), "App 2".into()], Light::Running));
+    }
+
+    #[test]
+    fn keys_that_share_a_program_stay_apart() {
+        let mut a = bar();
+        open(&mut a, 1, &[EDGE]);
+        open(&mut a, 2, &["Chrome._crx_a", EDGE]);
+        open(&mut a, 3, &["Chrome._crx_b", EDGE]);
+        let of = |a: &Apps, w| a.keys().nth(a.key_of(WindowId(w)).unwrap()).unwrap().id;
+        let (browser, first, second) = (of(&a, 1), of(&a, 2), of(&a, 3));
+        assert!(browser != first && first != second);
+        for (id, w) in [(browser, 1), (first, 2), (second, 3)] {
+            assert_eq!(a.click(a.position(id).unwrap()), Action::Raise(WindowId(w)));
+        }
+        // An id stays with its app when others leave.
+        a.on(Change::Closed(WindowId(2)));
+        a.sweep();
+        assert_eq!((a.position(first), a.position(second)), (None, Some(4)));
     }
 
     #[test]
@@ -369,7 +443,8 @@ mod tests {
         open(&mut a, 1, &[r"C:\b.exe"]);
         assert!(!open(&mut a, 1, &[r"C:\b.exe"]));
         assert!(!a.on(Change::Closed(WindowId(9))) && !a.on(Change::Minimized(WindowId(9), true)));
-        assert!(a.on(Change::Closed(WindowId(1))), "it was counted once");
+        a.on(Change::Closed(WindowId(1)));
+        assert!(a.sweep(), "it was counted once");
     }
 
     #[test]
@@ -377,7 +452,8 @@ mod tests {
         // Some apps show a window first and name themselves later.
         let mut a = bar();
         assert!(open(&mut a, 1, &[r"C:\host.exe"]));
-        assert!(open(&mut a, 1, &[TERMINAL, r"C:\host.exe"]));
+        open(&mut a, 1, &[TERMINAL, r"C:\host.exe"]);
+        assert!(a.sweep());
         assert_eq!((names(&a), a.light(3)), (PINNED.map(String::from).to_vec(), Light::Running));
     }
 

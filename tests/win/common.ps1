@@ -73,6 +73,14 @@ function Wait-Until([scriptblock]$Test, [int]$Ms = 2000) {
   while ($sw.ElapsedMilliseconds -lt $Ms) { if (& $Test) { return $true }; Start-Sleep -Milliseconds 25 }
   [bool](& $Test)
 }
+# Clicks the title bar of one of our own test windows, and nothing else.
+function Click-Form($f) {
+  [W]::Under($f.Handle, [IntPtr](-1)); [Windows.Forms.Application]::DoEvents()
+  $x = $f.Left + 100; $y = $f.Top + 12
+  if (!([W]::At($x, $y) -like 'WindowsForms*')) { throw 'a test window is covered' }
+  [W]::Go($x, $y); [W]::Down(); [W]::Up(); [Windows.Forms.Application]::DoEvents()
+  [W]::Under($f.Handle, [IntPtr](-2))
+}
 function Set-Config([string]$Text) { [IO.File]::WriteAllText("$env:FRAME_HOME\config.toml", $Text) }
 function Get-Bar { [W]::FindWindowW('FrameBar', [NullString]::Value) }
 function Get-Log { if (Test-Path "$env:FRAME_HOME\frame.log") { Get-Content "$env:FRAME_HOME\frame.log" } else { @() } }

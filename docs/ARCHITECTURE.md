@@ -81,9 +81,10 @@ For a pin that names an application ID, a worker asks the shell for the executab
 | Store apps hosted by `ApplicationFrameHost` | Built, **not tested**. The child window can appear late; the title event that follows is used to look again. |
 | Browser web apps | Unit tested. Not tried with a real one. |
 | Elevated apps | Reading the path should work. If Windows refuses to minimize or raise one, that is logged and nothing else changes. **Not tested.** |
-| Hung apps | Tested with a frozen process: the bar answered in 20 ms. Only calls that do not wait are used. |
+| Hung apps | Tested with a frozen process in front, behind and minimized: the bar answered in about 20 ms. Only calls that do not wait are used. |
 | Reused window handles | A window is dropped on `HIDE` and `DESTROY`, so a reused handle starts as a new window |
-| Splash screens and very short windows | Twenty windows in two seconds leave nothing behind. The row changes at most every 30 ms. A splash that belongs to its app stays on that app's key. |
+| Splash screens and very short windows | Twenty windows in two seconds leave nothing behind. The row changes at most every 30 ms. An empty key waits 400 ms, so a splash screen that closes before the real window opens does not make it blink. |
+| Dialogs | Tested. A dialog counts as its owner. Do not use `GA_ROOTOWNER` for that: it stops at owned windows that are not popups, which includes every WinForms dialog. |
 | Other virtual desktops | Their windows are cloaked, so they leave the bar until the person returns. **Not tested.** |
 
 ### Activation

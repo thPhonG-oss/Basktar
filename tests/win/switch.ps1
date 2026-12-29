@@ -5,6 +5,7 @@ $env:FRAME_LOG = 'debug'
 $mouse = New-Object W+P; [void][W]::GetCursorPos([ref]$mouse)
 $before = @(Get-Process charmap -ErrorAction SilentlyContinue | ForEach-Object Id)
 function New-Charmap { @(Get-Process charmap -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id }) }
+function Pump([int]$Ms) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.ElapsedMilliseconds -lt $Ms) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 } }
 function Map { [W]::FindWindowW([NullString]::Value, 'Character Map') }
 function In-Front { (Map) -ne [IntPtr]::Zero -and [W]::GetForegroundWindow() -eq (Map) }
 function Click-Key([int]$k, [int]$Times = 1) {
@@ -21,7 +22,7 @@ try {
   Start-Sleep -Milliseconds 600; Click-Key 0; Check 'a click on the app in front minimizes it' (Wait-Until { [W]::IsIconic((Map)) } 1500)
   Start-Sleep -Milliseconds 600; Click-Key 0; Check 'a click brings it back' (Wait-Until { (In-Front) -and ![W]::IsIconic((Map)) } 1500)
   $f = New-Object Windows.Forms.Form -Property @{ Text = 'other'; StartPosition = 'Manual'; Left = 1100; Top = 100 }; $f.Show(); [Windows.Forms.Application]::DoEvents()
-  [W]::Go(1200, 112); [W]::Down(); [W]::Up(); foreach ($i in 1..40) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 }
+  Click-Form $f; Pump 400
   $behind = !(In-Front)
   Click-Key 0; $ok = Wait-Until { [Windows.Forms.Application]::DoEvents(); In-Front } 1500
   Check 'a click brings it forward from behind another window' ($ok -and $behind) "was behind: $behind, front now: $([W]::Class([W]::GetForegroundWindow())), $(((Get-Log) -match 'row ')[-1] -replace '.*row ')"
@@ -29,13 +30,24 @@ try {
   Click-Key 0 2; Check 'a double click starts one, in front' ((Wait-Until { In-Front } 5000) -and (New-Charmap).Count -eq 1) "$((New-Charmap).Count) started"
   Start-Sleep -Milliseconds 500; Check 'and does not minimize it' (![W]::IsIconic((Map)))
 
-  # Freeze it, as a hung app would be. The bar must still answer.
-  [W]::Suspend((New-Charmap)[0].Id); Start-Sleep -Milliseconds 300
-  Click-Key 0; Start-Sleep -Milliseconds 100
-  $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $dc = [W]::GetDC([IntPtr]::Zero); $px = [int]($r.l + (170 + 5) * $s); $y = $r.b - [int](28 * $s)
-  $was = [W]::GetPixel($dc, $px, $y); $sw = [Diagnostics.Stopwatch]::StartNew(); [W]::Go([int]($r.l + 194 * $s), $y)
-  while ([W]::GetPixel($dc, $px, $y) -eq $was -and $sw.ElapsedMilliseconds -lt 1500) { }
-  Check 'a hung app does not hold up the bar' ($sw.ElapsedMilliseconds -lt 150) "$($sw.ElapsedMilliseconds) ms"
-  [W]::Resume((New-Charmap)[0].Id)
+  # Someone who goes on working after the click keeps the focus.
+  New-Charmap | Stop-Process; Start-Sleep -Milliseconds 700
+  $f = New-Object Windows.Forms.Form -Property @{ Text = 'work'; StartPosition = 'Manual'; Left = 1100; Top = 100 }; $f.Show(); Pump 200
+  Click-Form $f; Pump 300
+  Click-Key 0; Click-Form $f; if ([W]::GetForegroundWindow() -eq $f.Handle) { [W]::Key(0x10) }; Pump 200
+  [void](Wait-Until { [Windows.Forms.Application]::DoEvents(); (Map) -ne [IntPtr]::Zero } 5000); Pump 900
+  Check 'working on elsewhere keeps the focus' ([W]::GetForegroundWindow() -eq $f.Handle) ([W]::Class([W]::GetForegroundWindow()))
+
+  # Freeze the app, as a hung one would be, in each state a click can meet. The bar must still answer.
+  $id = (New-Charmap)[0].Id
+  function Answers { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $dc = [W]::GetDC([IntPtr]::Zero); $px = [int]($r.l + (170 + 5) * $s); $y = $r.b - [int](28 * $s)
+    $was = [W]::GetPixel($dc, $px, $y); $sw = [Diagnostics.Stopwatch]::StartNew(); [W]::Go([int]($r.l + 194 * $s), $y)
+    while ([W]::GetPixel($dc, $px, $y) -eq $was -and $sw.ElapsedMilliseconds -lt 1500) { }; $sw.ElapsedMilliseconds }
+  foreach ($state in 'behind another window', 'minimized', 'in front') {
+    if ($state -eq 'minimized') { [void][W]::ShowWindowAsync((Map), 6) } elseif ($state -eq 'in front') { Click-Key 0 }
+    Pump 700; [W]::Suspend($id); Pump 200; Click-Key 0; Start-Sleep -Milliseconds 100; $ms = Answers
+    Check "a hung app $state does not hold up the bar" ($ms -lt 150) "$ms ms"; [W]::Resume($id); Pump 700
+  }
+  $f.Close()
   Stop-Frame; [void]$p.WaitForExit(3000)
 } finally { New-Charmap | Stop-Process -Force; [void][W]::SetCursorPos($mouse.x, $mouse.y); Complete-Test }
