@@ -1,0 +1,111 @@
+# Architecture
+
+Status: basis for Phase 1, 2026-12-29. Builds on TD-1 in [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md).
+
+## Shape
+
+One process, one UI thread, one crate. State lives in a plain Rust model that knows nothing about Windows.
+
+```text
+ Windows events ──► platform ──► Event ──► model ──► Change ──► ui ──► DWM draws
+ (hooks, messages)  (unsafe)              (pure)               (scene)
+                        ▲                    │
+                        └──── Command ◄──────┘   launch, activate, minimize
+```
+
+```text
+src/
+  main.rs        startup order and shutdown
+  app.rs         owns everything; routes Event -> model -> ui and platform
+  model/         pure logic: apps, windows, grouping, click rules. No windows crate.
+  platform/      all Win32 and WinRT calls: window, hooks, monitors, icons, launch
+  ui/            scene (composition visuals), tokens, taskbar view, hit testing
+  config.rs      load, validate and save settings
+```
+
+Modules, not crates. `model` can become a crate if it ever needs to be compiled without the rest; until then a boundary that code review can see is enough. Launcher, quick panel and monitoring get modules when their phase starts.
+
+## Rules
+
+- **`unsafe` stays in `platform` and `ui/scene`.** Everything else is safe Rust.
+- **Handles have owners.** Each hook, window and icon handle is wrapped in a type whose `Drop` releases it. An `HWND` belonging to another app is a plain ID that may already be dead.
+- **No global mutable state.** `App` is owned by `main`, and the window procedure cannot reach it.
+- **Queue, then apply.** Win32 can call the window procedure again while it is still running, so state touched there is unsafe to change. Callbacks and worker threads only post a boxed `Event` to the UI thread's Windows queue; the message loop takes it out and hands it to `App`. The one exception is the end of a Windows session, where the taskbar setting is restored from its note before the procedure returns.
+- **No trait layer over Windows.** The model takes events and returns commands, so tests need no mocks.
+
+## Threads
+
+| Thread | Work |
+| --- | --- |
+| UI | Message loop, hooks, model, scene. Sleeps in `GetMessage` when idle. |
+| Worker, started on demand | Launching apps, loading icons and switching taskbar auto-hide, all of which can block for a long time |
+
+Out-of-context hooks deliver events in order, on the thread that registered them, through its message loop ([documented](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook)). That removes the need for locks around window state. There is no async work, so there is no Tokio.
+
+Windows adds threads of its own: the first spike showed 7 to 10 with none created by us, and the Frame spike 16 with its icon worker.
+
+## Window tracking
+
+Take one `EnumWindows` snapshot at startup, after hooks are registered so nothing falls in the gap. Then follow events:
+
+| Need | Event |
+| --- | --- |
+| Opened, closed | `EVENT_OBJECT_SHOW`, `HIDE`, `DESTROY` |
+| Active window | `EVENT_SYSTEM_FOREGROUND` |
+| Minimized, restored | `EVENT_SYSTEM_MINIMIZESTART`, `MINIMIZEEND` |
+| Virtual desktops, suspended apps | `EVENT_OBJECT_CLOAKED`, `UNCLOAKED` |
+| Title | `EVENT_OBJECT_NAMECHANGE`, very noisy: drop anything not already tracked |
+
+A window is shown when it is visible, not cloaked, not a tool window, has no owner, and has a title. `WS_EX_APPWINDOW` overrides the tool and owner rules.
+
+**Measured on this PC:** 248 top-level windows became 6, all real apps. Of the 25 marked visible, 13 were cloaked (including suspended store apps) and 6 were tool windows.
+
+### Identity and grouping
+
+First match wins:
+
+1. Override in the settings file.
+2. Application ID set on the window (`SHGetPropertyStoreForWindow`, `System.AppUserModel.ID`).
+3. Application ID of the process (`GetApplicationUserModelId`).
+4. For `ApplicationFrameWindow`, repeat step 3 with the process of its child `CoreWindow`.
+5. Full path of the executable (`QueryFullProcessImageName`).
+
+### Edge cases to test
+
+| Case | Expected difficulty |
+| --- | --- |
+| Store apps hosted by `ApplicationFrameHost` | Child window appears late; retry on the next event |
+| Browser web apps | Share an executable, differ by window ID; step 2 handles it |
+| Elevated apps | Reading the path should work; controlling the window may not |
+| Hung apps | Use `ShowWindowAsync`, and never send a blocking message to another app |
+| Reused window handles | Key by handle plus process ID, and drop on `DESTROY` |
+| Splash screens | Appear briefly, then vanish; may need a short delay before showing |
+
+### Activation
+
+Windows restricts which process may change the foreground window. A process that received the last input event is one of the allowed cases ([documented](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)), and a click on the bar should qualify. **Untested** for a window that itself never activates; this is the first thing Phase 2 checks.
+
+## Bar window
+
+`WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, `WS_EX_TOPMOST` and `WS_EX_NOREDIRECTIONBITMAP`. The last one skips the normal window bitmap, so only composition draws.
+
+One window per monitor for the bar, plus an invisible 2 px strip on the bottom edge (TD-7). In Phase 1 the window is just the bar, with a region that follows its shape. When panels arrive in Phase 3 it becomes as tall as the open launcher; an animated clip decides how much shows, and the region keeps the hidden part from taking clicks.
+
+The bar, from back to front: black, keys, light under running apps, one sliding light, icons, text. DWM composes and animates it. Our process only wakes to change a property.
+
+## Monitors and DPI
+
+- Coordinates are physical pixels. Design tokens are 96-DPI units, multiplied by the monitor's scale at the edge of `ui`.
+- A monitor is remembered by device path, not by index, because indexes change when a display is unplugged.
+- Handle `WM_DPICHANGED`, `WM_DISPLAYCHANGE` and `WM_SETTINGCHANGE` (work area). If the chosen monitor is gone, move to the primary and return when it comes back.
+- One `Bar` per monitor from the start; the MVP creates one.
+
+## Lifecycle and recovery
+
+- One instance, enforced with a named mutex.
+- Explorer restarts are announced by the registered `TaskbarCreated` message; re-read the work area and re-assert position.
+- If the graphics device is lost, recreate it and upload the icons again.
+- A panic must not unwind into Windows: release builds abort, after a hook writes the log.
+- A bad settings file never prevents startup. Log it, keep the file, use defaults.
+- Frame changes one Windows setting: taskbar auto-hide. It writes the old value to disk first, changes it on the worker thread, and restores it on exit. After a crash, the next start reads the note and restores the setting when it exits (TD-7).
+- Reserved space at the bottom is released on exit. **Untested** after a crash.

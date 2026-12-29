@@ -1,0 +1,47 @@
+from kit import *
+KEYS=json.dumps([dict(k=k,name=N[k],title=T[k],icon='/_blob/'+I[k],run=k in RUN) for k in SET])
+state=f"state = {{ on: 'code', run: {json.dumps([k for k in SET if k in RUN])} }};\n"
+def js(extra): return f'''const S = this.state, A = {KEYS};
+const pick = (k) => () => this.setState((s) => s.on === k ? {{ on: '' }} : {{ on: k, run: s.run.includes(k) ? s.run : [...s.run, k] }});
+const items = A.map((a) => {{ const on = S.on === a.k, run = S.run.includes(a.k); return {{ ...a, pick: pick(a.k), say: a.name + (on ? ', active' : run ? ', running' : ''), {extra} }}; }});
+const cur = A.find((a) => a.k === S.on) || {{ name: 'Desktop', title: 'No window in front' }};
+return {{ items, curName: cur.name, curTitle: cur.title }};'''
+def loop(x): return f'<sc-for list="{{{{ items }}}}" as="item" hint-placeholder-count="7">{x}</sc-for>'
+def live(b,on_icon): # turn a static cell of app "code" into a bound one
+    b=b.replace(f'/_blob/{I["code"]}','{{ item.icon }}').replace(f'aria-label="{N["code"]}"','aria-label="{{ item.say }}" onClick="{{ item.pick }}"'); return loop(on_icon(b))
+K=live(key('code','on'),lambda b:b.replace(keyfx('on'),'{{ item.fx }}').replace('border-radius: 10px;','border-radius: 10px; transition: box-shadow .16s;'))
+page('Mb-Unibody','Unibody',screen('sky',center(18,ubar('sky',K))+at('right: 40px; bottom: 40px',upanel('sky'))),1920,1080,js=js(f"fx: on ? '{keyfx('on')}' : run ? '{keyfx('run')}' : '{keyfx('')}'"),state=state)
+def lx(b):
+    b=b.replace('opacity: 1"></span><img','opacity: {{ item.glow }}; transition: opacity .18s"></span><img').replace('width: 18px; height: 3.5px; margin-left: -9px','width: {{ item.w }}px; height: 3.5px; margin-left: {{ item.m }}px; transition: width .18s, margin .18s').replace('background: #FFFFFF; opacity: 1"','background: #FFFFFF; opacity: {{ item.o }}"'); assert all('{{ item.%s }}'%k in b for k in('glow','w','m','o')); return b
+Lk=live(licon('code'),lx)
+page('Mb-Lens','Lens',screen('ember',center(18,lbar(Lk,'{{ curName }}','{{ curTitle }}'))+center(108,llaunch())),1920,1080,js=js("glow: on ? 1 : 0, w: on ? 18 : 4, m: on ? -9 : -2, o: on ? 1 : run ? .72 : 0"),state=state)
+def bx(b):
+    b=b.replace('background: rgba(255,255,255,.17)','background: {{ item.bg }}; transition: background .16s').replace('background: #FFFFFF; opacity: 0.0"','background: #FFFFFF; opacity: {{ item.o }}"'); assert '{{ item.o }}' in b and '{{ item.bg }}' in b; return b
+page('Mb-Bezel','Bezel',screen('tide',center(0,bbar(live(bicon('code'),bx),bpanel()))),1920,1080,js=js("bg: on ? 'rgba(255,255,255,.17)' : 'transparent', o: on ? 0 : run ? .62 : 0"),state=state)
+# ----------------------------------------------------- close-ups
+cap=lambda a,b:f'<div style="position: absolute; left: 32px; top: 26px; font-family: {FF}; font-size: 15px; line-height: 20px; color: {b}; font-weight: 600">{a}</div>'
+def strip(bg,bar,label,ink,h=300,sc=1.42,attach=False): return f'<div style="position: relative; height: {h}px; border-radius: 28px; overflow: hidden; background: #111">{wp(bg,"object-position: 50% 78%")}{cap(label,ink)}<div style="position: absolute; left: 0; right: 0; bottom: {0 if attach else 44}px; display: flex; justify-content: center"><div style="transform: scale({sc}); transform-origin: 50% 100%; flex: none">{bar}</div></div></div>'
+def closeup(name,title,lead,strips,h): page(name,title,f'<div style="width: 1920px; height: {h}px; box-sizing: border-box; padding: 72px 80px; background: #F5F5F7; color: #1D1D1F; font-family: {FF}"><h1 style="margin: 0 0 10px; font-size: 52px; line-height: 1.08; font-weight: 600; letter-spacing: -.028em">{title}</h1><p style="margin: 0 0 40px; font-size: 21px; line-height: 1.45; letter-spacing: -.012em; color: #55565B; max-width: 1080px; text-wrap: pretty">{lead}</p><div style="display: grid; grid-template-columns: {"repeat(2, minmax(0, 1fr))" if len(strips)==4 else "minmax(0, 1fr)"}; gap: 24px">{"".join(strips)}</div></div>',1920,h)
+uk=lambda f,ks=SET:ubar(f,''.join(key(k,st(k)) for k in ks))
+S5=['files','firefox','code','terminal','media']
+closeup('Mb-Unibody-Finishes','Unibody finishes','The bar takes its colour from the wallpaper, the way a MacBook, its wallpaper and its packaging share one hue. The keys stay black in every finish. A lit edge is the app in front; light under a key means it is running.',
+ [strip('sky',uk('sky',S5),'Sky','#0E2A3A',300,1.2),strip('dune',uk('silver',S5),'Silver','#2A2623',300,1.2),strip('tide',uk('pine',S5),'Pine','#EAF7F2',300,1.2),strip('ember',uk('graphite',S5),'Graphite','#F4F4F5',300,1.2)],900)
+lb=lambda t:lbar(''.join(licon(k) for k in SET),tint=t)
+closeup('Mb-Lens-Close','Lens, up close','One line for the whole desktop: what is in front, everything you use, and how the machine is doing. The glass is thick, with a bright rim, and always tinted dark enough for white text.',
+ [strip('ember',lb('rgba(16,18,22,.42)'),'On a dark wallpaper','#F4F4F5'),strip('sky',lb('rgba(16,32,44,.74)'),'On a bright wallpaper, the tint deepens','#0E2A3A')],940)
+closeup('Mb-Bezel-Close','Bezel, up close','The bar is part of the screen edge, like the camera housing on a MacBook. Panels do not float above it; the black shape itself grows.',
+ [strip('tide',bbar(''.join(bicon(k) for k in SET)),'At rest','#EAF7F2',attach=True),strip('dune',bbar(''.join(bicon(k,'firefox') for k in SET)),'On a bright wallpaper','#2A2623',attach=True)],920)
+# ----------------------------------------------------- research
+box=lambda c,bg='#FFFFFF':f'<div style="position: relative; height: 250px; border-radius: 24px; {SQ}overflow: hidden; background: {bg}">{c}</div>'
+mid='position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center'
+d1=box(wp('sky')+f'<div style="{mid}; gap: 0"><div style="width: 250px; height: 92px; border-radius: 24px; {SQ}{metal("sky")}; {edge(False)}; display: flex; align-items: center; justify-content: center; font-size: 25px; font-weight: 600; letter-spacing: -.02em">Sky</div></div>')
+slab=lambda b,s,t:f'<div style="display: flex; flex-direction: column; align-items: center; gap: 14px; font-size: 14px; color: #55565B"><div style="width: 178px; height: 92px; border-radius: 22px; {SQ}{b}; {s}"></div>{t}</div>'
+d2=box(f'<div style="{mid}; gap: 36px">{slab("background: #CFE0E9","box-shadow: none","Flat")}{slab(metal("sky"),edge(False),"Lit")}</div>','#EDEEF0')
+d3=box(f'<div style="{mid}"><div style="padding: 20px; border-radius: 56px; {metal("silver")}; {edge(False)}"><div style="padding: 16px; border-radius: 36px; background: #0B0C0D"><div style="width: 190px; height: 86px; border-radius: 20px; {KEY}; box-shadow: inset 0 1px 0 rgba(255,255,255,.22); display: flex; align-items: center; justify-content: center; color: #FFF; font-size: 19px; font-weight: 550; font-feature-settings: \'tnum\'">56, 36, 20</div></div></div></div>','#E4E1DD')
+d4=box(f'<div style="{mid}; background: #0B0C0D"><div style="transform: scale(1.65); display: flex; gap: 4px">{"".join(key(k,"on" if k=="code" else "") for k in ("firefox","code","terminal","notepad"))}</div></div>','#0B0C0D')
+d5=box(f'<div style="{mid}; flex-direction: column; gap: 4px"><span style="font-size: 104px; line-height: 1; font-weight: 600; letter-spacing: -.045em; font-feature-settings: \'tnum\'">9:41</span><span style="font-size: 17px; font-weight: 500; color: #55565B">Tuesday, December 29</span></div>')
+d6=box(wp('tide')+f'<div style="position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center"><div style="transform: scale(.98); transform-origin: 50% 100%">{bbar("".join(bicon(k) for k in ("firefox","code","media")))}</div></div>')
+F=[(d1,'One colour, everywhere','Body, wallpaper and headline share a hue. Nothing on the page fights the machine.'),(d2,'Light falls off softly','The metal is never flat. A bright top edge, a slow fade and a wide shadow give it weight.'),(d3,'Corners share a centre','Each inner radius is the outer one minus the gap, so nested shapes look cut from one block.'),(d4,'Equal keys','Same size, same gap, same surface. Uneven icons calm down once they sit on even keys.'),(d5,'Large, tight, plain type','Two weights, close spacing at large sizes, no decoration.'),(d6,'Black disappears','The camera housing merges with the bezel. Pure black reads as hardware, not as interface.')]
+page('Mb-Research','What makes a MacBook beautiful',f'<div style="width: 1920px; height: 1040px; box-sizing: border-box; padding: 72px 80px; background: #F5F5F7; color: #1D1D1F; font-family: {FF}"><h1 style="margin: 0 0 10px; font-size: 60px; line-height: 1.06; font-weight: 600; letter-spacing: -.032em">What makes a MacBook beautiful</h1><p style="margin: 0 0 44px; font-size: 22px; line-height: 1.42; letter-spacing: -.012em; color: #55565B; max-width: 1120px; text-wrap: pretty">Six things worth borrowing from the object itself. None of them is the Dock.</p><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 32px">'+''.join(f'<div>{a}<h2 style="margin: 18px 0 4px; font-size: 21px; line-height: 1.25; font-weight: 600; letter-spacing: -.018em">{b}</h2><p style="margin: 0; font-size: 16px; line-height: 1.5; color: #55565B; text-wrap: pretty">{c}</p></div>' for a,b,c in F)+'</div></div>',1920,1040)
+ALL=['Mb-Research','Mb-Unibody','Mb-Unibody-Finishes','Mb-Lens','Mb-Lens-Close','Mb-Bezel','Mb-Bezel-Close']
+if __name__=='__main__': preview(ALL,'v3hero')

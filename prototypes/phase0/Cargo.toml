@@ -1,0 +1,11 @@
+# Throwaway Phase 0 spikes. Not product code; see docs/TECHNICAL_DECISIONS.md.
+[workspace]
+resolver = "3"
+members = ["native", "slint-bar", "egui-bar", "frame"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

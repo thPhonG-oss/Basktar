@@ -1,0 +1,13 @@
+[package]
+name = "slint-bar"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["femtovg"]
+femtovg = ["slint/renderer-femtovg"]
+software = ["slint/renderer-software"]
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit"] }

@@ -1,0 +1,55 @@
+# Roadmap
+
+A phase starts only after the previous one meets its exit criteria. Budgets are in [PERFORMANCE_BUDGET.md](PERFORMANCE_BUDGET.md).
+
+## Phase 0: research (done)
+
+Closed 2026-12-29. The UI stack is native composition (TD-1). The design is Frame, in black (TD-9), specified in [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md).
+
+## Phase 1: visual taskbar
+
+Plan: [phase 1](superpowers/plans/2026-12-29-phase-1-visual-taskbar.md). Small steps, each built and checked on its own:
+
+1. Crate, logging, single instance, clean exit.
+2. Bar window placed on the chosen monitor, correct at both scales.
+3. Bar shape and curved joints. Growing comes with the first panel, in Phase 3.
+4. Design tokens, the light of all four scenes, and the settings file.
+5. Pinned apps: icons, hover, press, launch.
+6. Reserved space, taskbar auto-hide with restore, and the edge guard (TD-7).
+7. Clock and battery.
+
+Exit criteria:
+
+- Matches [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) at 100% and 125%, over dark and bright wallpapers and over a dark window.
+- After a kill, the next run puts the taskbar setting back.
+- Moves correctly when a display is unplugged, reconnected or rescaled.
+- Clicking the bar never takes focus from the current app.
+- With the Windows taskbar on auto-hide, the bottom edge belongs to Frame, and the Windows key still brings the taskbar back.
+- Meets the memory, idle CPU and startup budgets.
+
+## Phase 2: functional taskbar
+
+1. First, a check that a bar that never activates may activate other windows, and drawings for the app menu, window list and tooltip.
+2. Window tracking and grouping, tested on the pure model.
+3. Running and active states, then activate, minimize and restore.
+4. Tooltips, context menu, keyboard access and screen reader support.
+5. The sliding light.
+
+Exit criteria:
+
+- A full working day without a wrong, missing or stale icon.
+- Every edge case in [ARCHITECTURE.md](ARCHITECTURE.md#edge-cases-to-test) tested, with limits written down.
+- Survives an Explorer restart, sleep and wake, and a killed app.
+- Still zero idle CPU with a normal set of apps open.
+
+## Phase 3: desktop integration
+
+A bar per monitor, global shortcut, launcher, tray. Two decisions first: how to build the launcher's text input, and whether the tray is feasible (TD-8).
+
+## Phase 4: quick panel
+
+Clock and calendar, then system information while the panel is open. Quick settings and notifications only where a supported API exists.
+
+## Phase 5: advanced
+
+Remaining scenes and tiling. Replacing the Windows taskbar is considered only after a separate watchdog can restore it following a crash, and that recovery has been tested by killing the app on purpose.

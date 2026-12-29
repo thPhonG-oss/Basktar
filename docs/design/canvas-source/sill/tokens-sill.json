@@ -1,0 +1,506 @@
+{
+  "name": "Sill",
+  "version": "0.1.0",
+  "units": "px at 96 DPI; multiply by monitor scale",
+  "color": {
+    "bg": {
+      "day": "#DDE4DB",
+      "dusk": "#1A2320",
+      "use": "Window ground, default desktop"
+    },
+    "surface": {
+      "day": "#F3F6F0",
+      "dusk": "#28332F",
+      "use": "Stone: menus, panels, windows"
+    },
+    "surface-raised": {
+      "day": "#FCFDFA",
+      "dusk": "#33403B",
+      "use": "Inputs and raised rows on a panel"
+    },
+    "glass": {
+      "day": "rgba(243,246,240,.86)",
+      "dusk": "rgba(40,51,47,.88)",
+      "use": "Taskbar panes only"
+    },
+    "sill": {
+      "day": "#24302C",
+      "dusk": "#0E1513",
+      "use": "Solid base of every surface"
+    },
+    "on-sill": {
+      "day": "#EEF2EA",
+      "dusk": "#EEF2EA",
+      "use": "Text on sill, tooltips"
+    },
+    "text": {
+      "day": "#1A2320",
+      "dusk": "#EEF2EA",
+      "use": "Primary text"
+    },
+    "text-secondary": {
+      "day": "#46534D",
+      "dusk": "#BDC8C0",
+      "use": "Secondary text"
+    },
+    "text-muted": {
+      "day": "#5B6861",
+      "dusk": "#A6B2A9",
+      "use": "Captions, labels"
+    },
+    "border": {
+      "day": "rgba(26,35,32,.20)",
+      "dusk": "rgba(238,242,234,.18)",
+      "use": "Surface and input outlines"
+    },
+    "separator": {
+      "day": "rgba(26,35,32,.11)",
+      "dusk": "rgba(238,242,234,.10)",
+      "use": "Inner dividers"
+    },
+    "accent": {
+      "day": "#2B6650",
+      "dusk": "#A5D6BB",
+      "use": "Primary button, links, slider fill"
+    },
+    "on-accent": {
+      "day": "#FFFFFF",
+      "dusk": "#13201B",
+      "use": "Text on accent"
+    },
+    "hover": {
+      "day": "rgba(26,35,32,.07)",
+      "dusk": "rgba(238,242,234,.08)",
+      "use": "Overlay on hover"
+    },
+    "pressed": {
+      "day": "rgba(26,35,32,.13)",
+      "dusk": "rgba(238,242,234,.15)",
+      "use": "Overlay on press"
+    },
+    "sun": {
+      "day": "#F6CF5F",
+      "dusk": "#F6CF5F",
+      "use": "In use or switched on"
+    },
+    "sun-wash": {
+      "day": "#FAE4A0",
+      "dusk": "#6B6136",
+      "use": "Patch of light behind the active item"
+    },
+    "alert": {
+      "day": "#F2A168",
+      "dusk": "#F2A168",
+      "use": "Attention mark, only on sill"
+    },
+    "on-sun": {
+      "day": "#1A2320",
+      "dusk": "#1A2320",
+      "use": "Text and glyphs on sun"
+    },
+    "focus": {
+      "day": "#1A2320",
+      "dusk": "#FFF3C9",
+      "use": "Keyboard focus ring"
+    },
+    "success": {
+      "day": "#23704A",
+      "dusk": "#7FCF9C",
+      "use": "Success, charging"
+    },
+    "warning": {
+      "day": "#97460A",
+      "dusk": "#F2A168",
+      "use": "Warning text and levels"
+    },
+    "error": {
+      "day": "#AE3129",
+      "dusk": "#F39186",
+      "use": "Errors, destructive actions"
+    },
+    "disabled": {
+      "day": "#8B9690",
+      "dusk": "#66736C",
+      "use": "Disabled text and glyphs"
+    }
+  },
+  "type": {
+    "family": "Commissioner",
+    "fallback": [
+      "Segoe UI Variable Text",
+      "Segoe UI"
+    ],
+    "flare": {
+      "FLAR": 100,
+      "VOLM": 60
+    },
+    "styles": {
+      "display": {
+        "size": 34,
+        "line": 40,
+        "weight": 600,
+        "trackingEm": -0.01,
+        "flare": true,
+        "tabular": false
+      },
+      "title": {
+        "size": 22,
+        "line": 28,
+        "weight": 600,
+        "trackingEm": 0,
+        "flare": true,
+        "tabular": false
+      },
+      "clock": {
+        "size": 20,
+        "line": 22,
+        "weight": 600,
+        "trackingEm": 0,
+        "flare": true,
+        "tabular": true
+      },
+      "metric": {
+        "size": 18,
+        "line": 22,
+        "weight": 500,
+        "trackingEm": 0,
+        "flare": true,
+        "tabular": true
+      },
+      "body-strong": {
+        "size": 13.5,
+        "line": 20,
+        "weight": 600,
+        "trackingEm": 0,
+        "flare": false,
+        "tabular": false
+      },
+      "body": {
+        "size": 13.5,
+        "line": 20,
+        "weight": 400,
+        "trackingEm": 0,
+        "flare": false,
+        "tabular": false
+      },
+      "label": {
+        "size": 12.5,
+        "line": 17,
+        "weight": 500,
+        "trackingEm": 0,
+        "flare": false,
+        "tabular": false
+      },
+      "caption": {
+        "size": 11.5,
+        "line": 15,
+        "weight": 400,
+        "trackingEm": 0.005,
+        "flare": false,
+        "tabular": false
+      }
+    }
+  },
+  "space": {
+    "space-1": 2,
+    "space-2": 4,
+    "space-3": 8,
+    "space-4": 12,
+    "space-5": 16,
+    "space-6": 24,
+    "space-7": 32
+  },
+  "radius": {
+    "pane": 3,
+    "control": 6,
+    "surface": 14,
+    "surfaceCorners": [
+      14,
+      14,
+      3,
+      3
+    ]
+  },
+  "line": {
+    "border": 1,
+    "divider": 1,
+    "dividerInset": 10,
+    "focus": 2,
+    "focusGap": 2
+  },
+  "material": {
+    "glass": {
+      "color": "glass",
+      "blurSigma": 20,
+      "saturation": 1.25,
+      "fallback": "surface"
+    },
+    "stone": {
+      "color": "surface"
+    },
+    "sill": {
+      "color": "sill",
+      "height": 4
+    },
+    "light": {
+      "color": "sun-wash",
+      "clip": "daylight.patch"
+    }
+  },
+  "elevation": {
+    "color": "#0E1513",
+    "rest": [
+      {
+        "x": 0,
+        "y": 1,
+        "blur": 2,
+        "alpha": 0.16
+      }
+    ],
+    "raised": [
+      {
+        "x": 0,
+        "y": 8,
+        "blur": 20,
+        "alpha": 0.2
+      }
+    ],
+    "lifted": [
+      {
+        "x": 0,
+        "y": 18,
+        "blur": 44,
+        "alpha": 0.28
+      }
+    ],
+    "taskbar": [
+      {
+        "x": "daylight.dx",
+        "y": "daylight.dy",
+        "blur": 28,
+        "alpha": 0.26
+      },
+      {
+        "x": 0,
+        "y": 1,
+        "blur": 3,
+        "alpha": 0.2
+      }
+    ]
+  },
+  "daylight": {
+    "morning": {
+      "hours": "05:00-10:00",
+      "rimColor": "#FFF6D6",
+      "rimPeak": 0.16,
+      "dx": 8,
+      "dy": 10,
+      "patch": [
+        [
+          0.26,
+          0.0
+        ],
+        [
+          1.0,
+          0.0
+        ],
+        [
+          0.74,
+          1.0
+        ],
+        [
+          0.0,
+          1.0
+        ]
+      ]
+    },
+    "noon": {
+      "hours": "10:00-15:00",
+      "rimColor": "#FFFFFF",
+      "rimPeak": 0.5,
+      "dx": 0,
+      "dy": 12,
+      "patch": [
+        [
+          0.08,
+          0.0
+        ],
+        [
+          0.92,
+          0.0
+        ],
+        [
+          0.92,
+          1.0
+        ],
+        [
+          0.08,
+          1.0
+        ]
+      ]
+    },
+    "evening": {
+      "hours": "15:00-19:00",
+      "rimColor": "#FFE0A6",
+      "rimPeak": 0.84,
+      "dx": -8,
+      "dy": 10,
+      "patch": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.74,
+          0.0
+        ],
+        [
+          1.0,
+          1.0
+        ],
+        [
+          0.26,
+          1.0
+        ]
+      ]
+    },
+    "night": {
+      "hours": "19:00-05:00",
+      "rimColor": "#F3DDAE",
+      "rimPeak": 0.5,
+      "dx": 0,
+      "dy": 6,
+      "patch": [
+        [
+          0.16,
+          0.0
+        ],
+        [
+          0.84,
+          0.0
+        ],
+        [
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          1.0
+        ]
+      ]
+    }
+  },
+  "motion": {
+    "duration": {
+      "instant": 80,
+      "quick": 120,
+      "base": 180,
+      "open": 220,
+      "close": 150,
+      "daylight": 1200
+    },
+    "easing": {
+      "ease-out": [
+        0.16,
+        1.0,
+        0.3,
+        1.0
+      ],
+      "ease-move": [
+        0.2,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "ease-in": [
+        0.4,
+        0.0,
+        1.0,
+        1.0
+      ]
+    }
+  },
+  "timing": {
+    "tooltipDelay": 400,
+    "toast": 6000,
+    "fileHoverRaise": 500,
+    "doubleClickGuard": 400,
+    "launchTimeout": 8000
+  },
+  "taskbar": {
+    "sizes": {
+      "compact": {
+        "effectiveHeight": "<800",
+        "bar": 48,
+        "cell": 40,
+        "icon": 24,
+        "sill": 4,
+        "clock": [
+          18,
+          20
+        ]
+      },
+      "standard": {
+        "effectiveHeight": "800-1299",
+        "bar": 56,
+        "cell": 44,
+        "icon": 28,
+        "sill": 4,
+        "clock": [
+          20,
+          22
+        ]
+      },
+      "large": {
+        "effectiveHeight": ">=1300",
+        "bar": 64,
+        "cell": 52,
+        "icon": 32,
+        "sill": 5,
+        "clock": [
+          23,
+          26
+        ]
+      }
+    },
+    "edgeOffset": 10,
+    "paneGap": 3,
+    "panelOffset": 8,
+    "marker": {
+      "running": [
+        10,
+        4
+      ],
+      "active": [
+        28,
+        4
+      ],
+      "minimized": [
+        10,
+        2,
+        0.75
+      ],
+      "multi": [
+        [
+          7,
+          4
+        ],
+        [
+          7,
+          4
+        ]
+      ],
+      "multiActive": [
+        [
+          18,
+          4
+        ],
+        [
+          7,
+          4
+        ]
+      ],
+      "gap": 4
+    }
+  }
+}
