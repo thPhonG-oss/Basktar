@@ -83,19 +83,20 @@ The guard has two parts. An empty window along the bottom edge takes the mouse, 
 
 What follows from this:
 
-- With the guard on, the mouse can no longer call up the Windows taskbar on that monitor. The Windows key should still do it. **Untested.** Check this before Phase 1 ships, because it is the way back to the normal desktop.
+- With the guard on, the mouse can no longer call up the Windows taskbar on that monitor. The Windows key does (tested, `winkey.ps1`): the taskbar comes up over Frame, and Frame is back on top once it has gone down.
 - Until Frame has its own tray, tray icons are reached through the Windows taskbar.
 - If Frame crashes, its windows disappear and the edge works as usual. At worst the taskbar stays on auto-hide, which is still usable.
 
 **Decided 2026-12-29: Frame switches it on and off itself.** It turns auto-hide on when it starts and restores the previous setting when it quits, after asking once on first run. This is a deliberate, narrow exception to "do not hide the Windows taskbar in the MVP": the taskbar still exists, and the setting can be turned off.
 
-Tested (`selfhide-test.ps1`, `trace.ps1`):
+Tested, first in the spike and again in the product (`tests/win/taskbar.ps1`):
 
 | Case | Result |
 | --- | --- |
 | Normal exit | Setting restored |
 | Frame killed | Taskbar stays on auto-hide; the mouse at the edge brings it up as usual |
 | Next start after a kill | The original setting is read from a note on disk, and restored on exit |
+| Signing out or shutting down (`WM_ENDSESSION`) | Setting restored before Windows ends the process |
 | 2 px guard, once settled | The mouse at the edge no longer wakes the taskbar |
 
 Two details to respect:

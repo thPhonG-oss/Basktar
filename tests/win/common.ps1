@@ -30,6 +30,9 @@ public static class W {
   [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc, int x, int y);
   [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint m, ref A a);
   [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string s);
+  public static void Key(byte k) { keybd_event(k, 0, 1, UIntPtr.Zero); keybd_event(k, 0, 3, UIntPtr.Zero); }
   static A a() { var x = new A(); x.cb = (uint)Marshal.SizeOf(typeof(A)); return x; }
   static P pt(int x, int y) { P p; p.x = x; p.y = y; return p; }
   public static R Rect(IntPtr h) { R r; GetWindowRect(h, out r); return r; }

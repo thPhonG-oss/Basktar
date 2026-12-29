@@ -265,6 +265,6 @@ These follow the rules above, but need a drawing before they are built:
 
 ## To check natively
 
-Proven in the Phase 0 spike: the bar, joints, growing by clip, the sliding light, the 1 px edge, gaps, reserved space, auto-hide.
+Proven in the Phase 0 spike: the bar, joints, growing by clip, the sliding light, the 1 px edge, gaps, reserved space, auto-hide. Proven in Phase 1: superellipse corners, the hairline at rest, Inter as a variable font (no measurable memory cost), full-screen detection, the Windows key while Frame runs.
 
-Still to prove: superellipse corners, Inter as a variable font and its memory cost, the hairline while a panel grows, setting the wallpaper with a fade, Terminal colours, the Windows key while Frame runs, full-screen detection, and reading other apps' tray icons and notifications.
+Still to prove: the hairline while a panel grows, setting the wallpaper with a fade, Terminal colours, and reading other apps' tray icons and notifications.

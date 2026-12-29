@@ -1,5 +1,6 @@
 //! What is on screen, as a tree of composition visuals. DWM draws and animates it; we only change properties.
 pub mod gfx;
+mod text;
 
 use crate::{
     model::pointer::Look,
@@ -99,7 +100,7 @@ impl Scene {
 
     /// Left aligned.
     pub fn set_clock(&mut self, g: &Gfx, text: &str) -> Result<()> {
-        let t = g.text(text, SIDE_TEXT * self.scale, 600, SIDE_TRACKING)?;
+        let t = g.text(text, SIDE_TEXT * self.scale, 600.0, SIDE_TRACKING)?;
         let group = g.compositor.CreateContainerVisual()?;
         let v = g.sprite(&t.brush, t.w, t.h)?;
         v.SetOffset(at(0, (self.clock.at.h - t.h) / 2))?;
@@ -110,7 +111,7 @@ impl Scene {
     /// Right aligned: the glyph, then the number. Nothing without a battery.
     pub fn set_battery(&mut self, g: &Gfx, percent: Option<u8>) -> Result<()> {
         let Some(percent) = percent else { return self.battery.replace(&self.children, None) };
-        let t = g.text(&format!("{percent}%"), SIDE_TEXT * self.scale, 600, SIDE_TRACKING)?;
+        let t = g.text(&format!("{percent}%"), SIDE_TEXT * self.scale, 600.0, SIDE_TRACKING)?;
         let glyph = raster::battery(self.scale, percent);
         let group = g.compositor.CreateContainerVisual()?;
         let (w, h) = (self.battery.at.w, self.battery.at.h);
@@ -136,7 +137,7 @@ impl Scene {
     /// An app that cannot be found shows the first letter of its name, dimmed.
     pub fn set_missing(&mut self, g: &Gfx, key: usize, name: &str) -> Result<()> {
         let letter = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-        let t = g.text(&letter, 14.0 * self.scale, 600, 0.0)?;
+        let t = g.text(&letter, 14.0 * self.scale, 600.0, 0.0)?;
         let k = &mut self.keys[key];
         let v = g.sprite(&t.brush, t.w, t.h)?;
         v.SetOffset(at(k.icon_at.x + (k.icon_at.w - t.w) / 2, k.icon_at.y + (k.icon_at.h - t.h) / 2))?;

@@ -73,21 +73,21 @@
   - `window::create_bar(inst: HINSTANCE) -> Result<HWND>`; class `FrameBar`, title `Frame`
   - `window::run(app: &mut App)`
 
-- [ ] **Step 1: Baseline.** With the owner's yes, commit the current `docs/` and `prototypes/` on `main`, then create branch `phase-1`.
-- [ ] **Step 2: Write `tests/win/lifecycle.ps1`** (takes `-Exe`, default `target\release\frame.exe`). It prints `PASS` or `FAIL` for each:
+- [x] **Step 1: Baseline.** With the owner's yes, commit the current `docs/` and `prototypes/` on `main`, then create branch `phase-1`.
+- [x] **Step 2: Write `tests/win/lifecycle.ps1`** (takes `-Exe`, default `target\release\frame.exe`). It prints `PASS` or `FAIL` for each:
   - `frame.exe` stays running and a window of class `FrameBar` exists within 2 s
   - a second `frame.exe` exits with code 0 within 2 s, and the first is still running
   - `frame.exe --quit` makes the first exit with code 0 within 2 s
   - `frame.log` in `FRAME_HOME` contains `started`, `already running` and `stopped`
-- [ ] **Step 3: Run it.** Expected: fails, there is no exe.
-- [ ] **Step 4: Implement.**
+- [x] **Step 3: Run it.** Expected: fails, there is no exe.
+- [x] **Step 4: Implement.**
   - `main.rs` has `#![cfg_attr(not(test), windows_subsystem = "windows")]`, sets per-monitor-v2 DPI awareness first, then log, named mutex `Local\Frame.Single`, COM (apartment threaded), window, loop.
   - `Sender::send` boxes the event and posts it as `WM_APP + 1`. `window::run` takes that message out of `GetMessageW` and calls `App::handle` itself. If it ever reaches the window procedure (a modal loop), drop the box and log a warning.
   - The window procedure only translates messages to events. `WM_CLOSE` sends `Quit`.
   - `--quit` finds the `FrameBar` window and posts `WM_CLOSE`.
   - The log rotates at start: over 1 MB, `frame.log` replaces `frame.old.log`. The panic hook logs the message and location; release builds abort.
-- [ ] **Step 5: Run** `cargo build --release; pwsh tests/win/lifecycle.ps1`. Expected: 4 × `PASS`.
-- [ ] **Step 6: Commit** `add process lifecycle and logging`.
+- [x] **Step 5: Run** `cargo build --release; pwsh tests/win/lifecycle.ps1`. Expected: 4 × `PASS`.
+- [x] **Step 6: Commit** `add process lifecycle and logging`.
 
 ### Task 2: Settings file
 
@@ -101,7 +101,7 @@
   - `config::parse(text: &str) -> Result<Config, String>`, `config::load(dir: &Path) -> Loaded`, `config::save(dir: &Path, c: &Config) -> io::Result<()>`
 - File: `config.toml`. Every field is optional. `hide_windows_taskbar` absent means "not asked yet".
 
-- [ ] **Step 1: Write the failing tests** in `src/config.rs`:
+- [x] **Step 1: Write the failing tests** in `src/config.rs`:
 
 ```rust
 #[test] fn empty_file_gives_defaults() {
@@ -121,8 +121,8 @@
 #[test] fn a_missing_file_may_be_saved() { /* load(empty dir): problem None, may_save true */ }
 ```
 
-- [ ] **Step 2: Run** `cargo test config`. Expected: does not compile, `parse` missing.
-- [ ] **Step 3: Implement.** `save` writes `config.toml.tmp` and renames it over the old file. Default pins:
+- [x] **Step 2: Run** `cargo test config`. Expected: does not compile, `parse` missing.
+- [x] **Step 3: Implement.** `save` writes `config.toml.tmp` and renames it over the old file. Default pins:
 
 | Name | Path |
 | --- | --- |
@@ -132,8 +132,8 @@
 | Notepad | `shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App` |
 | Settings | `shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel` |
 
-- [ ] **Step 4: Run** `cargo test config`. Expected: 7 passed. Load it in `App`; log `problem` as a warning.
-- [ ] **Step 5: Commit** `add settings file`.
+- [x] **Step 4: Run** `cargo test config`. Expected: 7 passed. Load it in `App`; log `problem` as a warning.
+- [x] **Step 5: Commit** `add settings file`.
 
 ### Task 3: Tokens and layout
 
@@ -151,7 +151,7 @@
 
 The window is the bar body plus a joint on each side, plus `pad = ceil(0.8 × scale)` rows above for the hairline. In this phase the side groups are 72 wide (clock, battery), so each side of the keys is 13 + 72 + 9 = 94. The body may use the monitor width minus 48; pins that do not fit are left out, last first, and `App` logs how many.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```rust
 #[test] fn regular_bar_at_100_percent() {
@@ -185,10 +185,10 @@ The window is the bar body plus a joint on each side, plus `pad = ceil(0.8 × sc
 #[test] fn constants_match_the_design_file() { /* serde_json over docs/design/tokens.json: every constant above, the three sizes, and glow of all four scenes */ }
 ```
 
-- [ ] **Step 2: Run** `cargo test ui`. Expected: does not compile.
-- [ ] **Step 3: Implement.** Round each size once with `(v * scale).round()`, then add integers. Centre with integer division.
-- [ ] **Step 4: Run** `cargo test ui`. Expected: 7 passed.
-- [ ] **Step 5: Commit** `add tokens and bar layout`.
+- [x] **Step 2: Run** `cargo test ui`. Expected: does not compile.
+- [x] **Step 3: Implement.** Round each size once with `(v * scale).round()`, then add integers. Centre with integer division.
+- [x] **Step 4: Run** `cargo test ui`. Expected: 7 passed.
+- [x] **Step 5: Commit** `add tokens and bar layout`.
 
 ### Task 4: Shapes
 
@@ -220,7 +220,7 @@ fn rounded(x: f32, y: f32, r: &RectF, rad: f32) -> f32 {
 /// Left joint, for x < joint and y >= h - joint: joint - hypot(x, y - (h - joint)). Mirror it on the right. Take the minimum.
 ```
 
-- [ ] **Step 1: Write the failing tests** (`L` is the five-key layout at 100%):
+- [x] **Step 1: Write the failing tests** (`L` is the five-key layout at 100%):
 
 ```rust
 #[test] fn bar_is_black_down_to_the_screen_edge() { let b = bar(&L); assert_eq!((b.at(248, 56), b.at(248, 1)), ([0, 0, 0, 255], [0, 0, 0, 255])); }
@@ -241,13 +241,13 @@ fn rounded(x: f32, y: f32, r: &RectF, rad: f32) -> f32 {
 }
 ```
 
-- [ ] **Step 2: Run** `cargo test raster`. Expected: does not compile.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run** `cargo test raster`. Expected: does not compile.
+- [x] **Step 3: Implement.**
   - Key: corner 11, gradient from `tokens.json` (`key.gradient`, `key.hover`), and the first 0.5 px row lightened with white at 20%.
   - Battery, in a 20 × 20 box, white: outline 14 × 8 at (1.8, 6) with a 1.6 stroke; tip a 1.6 line from (18.2, 8.6) to (18.2, 11.4); level from (3.6, 7.8), 4.4 high, 10.4 wide at 100%.
   - `premultiply` acts only if some colour byte is greater than its alpha.
-- [ ] **Step 4: Run** `cargo test raster`. Expected: 9 passed.
-- [ ] **Step 5: Commit** `draw bar, keys, light and battery`.
+- [x] **Step 4: Run** `cargo test raster`. Expected: 9 passed.
+- [x] **Step 5: Commit** `draw bar, keys, light and battery`.
 
 ### Task 5: The bar on the screen
 
@@ -264,17 +264,17 @@ fn rounded(x: f32, y: f32, r: &RectF, rad: f32) -> f32 {
 
 `id` is the device interface path from `EnumDisplayDevicesW` with `EDD_GET_DEVICE_INTERFACE_NAME`. The log lists every monitor's id at start, so it can be copied into the settings.
 
-- [ ] **Step 1: Write the failing tests** in `monitor.rs`: `choose` returns the primary for `"primary"`; the match for a known id; the primary for an id that is not connected; `None` for an empty list.
-- [ ] **Step 2: Run** `cargo test monitor`. Expected: does not compile. Implement `list` and `choose`. Run again: 4 passed.
-- [ ] **Step 3: Write `tests/win/place.ps1`.** For each connected monitor, start Frame with that id in a fresh `FRAME_HOME`, five pins and `hide_windows_taskbar = false`, and check:
+- [x] **Step 1: Write the failing tests** in `monitor.rs`: `choose` returns the primary for `"primary"`; the match for a known id; the primary for an id that is not connected; `None` for an empty list.
+- [x] **Step 2: Run** `cargo test monitor`. Expected: does not compile. Implement `list` and `choose`. Run again: 4 passed.
+- [x] **Step 3: Write `tests/win/place.ps1`.** For each connected monitor, start Frame with that id in a fresh `FRAME_HOME`, five pins and `hide_windows_taskbar = false`, and check:
   - window size is 496 × 57 at 100% and 624 × 71 at 125%, centred within 1 px
   - the foreground window is the same before and after start
   - `WindowFromPoint` is the bar on a key, and is not the bar 10 px above it or in the empty corner of a joint
-- [ ] **Step 4: Implement** `Gfx`, `Scene`, `place` and `App::rebuild` (scene, region and position from the current monitor list). Techniques from the spike: `ICompositorDesktopInterop`, `WS_EX_NOREDIRECTIONBITMAP`, WARP uploads, `DwmFlush` after the first show. Log `visible_ms` measured from process creation. The dispatcher queue must exist before the compositor.
-- [ ] **Step 5: Display changes.** `WM_DISPLAYCHANGE` and `WM_DPICHANGED` send `DisplayChanged`: hide the bar, restart a 300 ms one-shot timer, then `DisplaySettled` rebuilds and shows. No monitors: stay hidden and wait for the next change. If any scene call fails, log it, rebuild `Gfx` and `Scene` once, and quit with code 1 if that also fails.
-- [ ] **Step 6: Run** `pwsh tests/win/place.ps1`. Expected: all `PASS` on both monitors.
-- [ ] **Step 7: Write and run `tests/win/look.ps1`.** It shows a borderless topmost window filled with a wallpaper from `docs/design/wallpapers` on one monitor, starts Frame above it, captures that monitor and saves a crop at 400%. Compare Sky, Ember and a plain `#151416` ground with `docs/design/frame-native.png` and the canvas: joints seamless, hairline visible on the dark ground, corners slightly square.
-- [ ] **Step 8: Commit** `show the bar on the chosen monitor`.
+- [x] **Step 4: Implement** `Gfx`, `Scene`, `place` and `App::rebuild` (scene, region and position from the current monitor list). Techniques from the spike: `ICompositorDesktopInterop`, `WS_EX_NOREDIRECTIONBITMAP`, WARP uploads, `DwmFlush` after the first show. Log `visible_ms` measured from process creation. The dispatcher queue must exist before the compositor.
+- [x] **Step 5: Display changes.** `WM_DISPLAYCHANGE` and `WM_DPICHANGED` send `DisplayChanged`: hide the bar, restart a 300 ms one-shot timer, then `DisplaySettled` rebuilds and shows. No monitors: stay hidden and wait for the next change. If any scene call fails, log it, rebuild `Gfx` and `Scene` once, and quit with code 1 if that also fails.
+- [x] **Step 6: Run** `pwsh tests/win/place.ps1`. Expected: all `PASS` on both monitors.
+- [x] **Step 7: Write and run `tests/win/look.ps1`.** It shows a borderless topmost window filled with a wallpaper from `docs/design/wallpapers` on one monitor, starts Frame above it, captures that monitor and saves a crop at 400%. Compare Sky, Ember and a plain `#151416` ground with `docs/design/frame-native.png` and the canvas: joints seamless, hairline visible on the dark ground, corners slightly square.
+- [x] **Step 8: Commit** `show the bar on the chosen monitor`.
 
 ### Task 6: Icons
 
@@ -290,11 +290,11 @@ fn rounded(x: f32, y: f32, r: &RectF, rad: f32) -> f32 {
 
 The worker first sends every cached icon, then asks the shell for each one and sends it again only if it differs, updating the cache. So a changed icon fixes itself without expiry rules. `App` ignores events from an older `generation` (the scale changed meanwhile).
 
-- [ ] **Step 1: Write the failing tests:** a written icon reads back the same; a file of the wrong length returns `None`; the same path at 30 and 38 px gives two files; two paths that differ only in case share one file.
-- [ ] **Step 2: Run** `cargo test icons`. Expected: does not compile. Implement the cache: `data/icons/{fnv1a64 of the lower-case path, hex}-{px}.bgra`, raw bytes, written to a temporary name and renamed. Run again: 4 passed.
-- [ ] **Step 3: Implement** loading with `IShellItemImageFactory` at exactly `px` and `SIIGBF_ICONONLY`, premultiply, and place at `icon_rect`. When the shell cannot find the item, `set_missing` shows the first letter of the name, 14 / 600, at 40% opacity.
-- [ ] **Step 4: Check** with a config that has five good pins and one with path `C:\nowhere\gone.exe`, name `Gone`. Expected in the log: five icons, one warning naming the path. On screen: a dimmed `G`. Start twice: `icons_ms` in the log is under 100 the second time.
-- [ ] **Step 5: Commit** `show app icons from the shell with a cache`.
+- [x] **Step 1: Write the failing tests:** a written icon reads back the same; a file of the wrong length returns `None`; the same path at 30 and 38 px gives two files; two paths that differ only in case share one file.
+- [x] **Step 2: Run** `cargo test icons`. Expected: does not compile. Implement the cache: `data/icons/{fnv1a64 of the lower-case path, hex}-{px}.bgra`, raw bytes, written to a temporary name and renamed. Run again: 4 passed.
+- [x] **Step 3: Implement** loading with `IShellItemImageFactory` at exactly `px` and `SIIGBF_ICONONLY`, premultiply, and place at `icon_rect`. When the shell cannot find the item, `set_missing` shows the first letter of the name, 14 / 600, at 40% opacity.
+- [x] **Step 4: Check** with a config that has five good pins and one with path `C:\nowhere\gone.exe`, name `Gone`. Expected in the log: five icons, one warning naming the path. On screen: a dimmed `G`. Start twice: `icons_ms` in the log is under 100 the second time.
+- [x] **Step 5: Commit** `show app icons from the shell with a cache`.
 
 ### Task 7: Hover, press, launch
 
@@ -309,7 +309,7 @@ The worker first sends every cached icon, then asks the shell for each one and s
   - `launch::start(key: usize, path: String, to: Sender)` on its own thread; `Event::Launched { key: usize, error: Option<String> }`
   - `Scene::set_look(&mut self, key: usize, l: Look) -> Result<()>`, `Scene::set_light(&mut self, key: usize, on: bool) -> Result<()>`, `Scene::set_dimmed(&mut self, key: usize, on: bool) -> Result<()>`
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```rust
 fn click(p: &mut Pointer, k: usize, t: u32) -> Option<usize> { p.on(Input::Down(Some(k)), t); p.on(Input::Up(Some(k)), t + 50) }
@@ -324,16 +324,16 @@ fn click(p: &mut Pointer, k: usize, t: u32) -> Option<usize> { p.on(Input::Down(
 
 The 400 ms guard compares release times, with wrapping subtraction.
 
-- [ ] **Step 2: Run** `cargo test pointer`. Expected: does not compile. Implement `Pointer`. Run again: 7 passed.
-- [ ] **Step 3: Wire the mouse.** The window procedure sends `Event::Mouse { kind, x, y, at: u32 }` with `GetMessageTime`; `App` turns positions into keys. Use `TrackMouseEvent` for leave and `SetCapture` on press. `WM_CAPTURECHANGED` and every `DisplayChanged` give `Input::Cancel`. Middle click and Shift + click behave like a click in this phase.
-- [ ] **Step 4: Show it.** Hover swaps the key image over 120 ms. Pressed moves key and icon down 1 px at once. With Windows animations off (`SPI_GETCLIENTAREAANIMATION`), swap at once.
-- [ ] **Step 5: Launch** with `ShellExecuteExW` (`SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`) on a thread with COM. The light under the key comes on at the click and fades over 180 ms after 8 s, by a one-shot timer. On error: light off at once, key dimmed to 40%, warning in the log. A later success removes the dimming.
-- [ ] **Step 6: Write and run `tests/win/click.ps1`** (own `FRAME_HOME`; pins are Character Map and `C:\nowhere\gone.exe`). Expected, all `PASS`:
+- [x] **Step 2: Run** `cargo test pointer`. Expected: does not compile. Implement `Pointer`. Run again: 7 passed.
+- [x] **Step 3: Wire the mouse.** The window procedure sends `Event::Mouse { kind, x, y, at: u32 }` with `GetMessageTime`; `App` turns positions into keys. Use `TrackMouseEvent` for leave and `SetCapture` on press. `WM_CAPTURECHANGED` and every `DisplayChanged` give `Input::Cancel`. Middle click and Shift + click behave like a click in this phase.
+- [x] **Step 4: Show it.** Hover swaps the key image over 120 ms. Pressed moves key and icon down 1 px at once. With Windows animations off (`SPI_GETCLIENTAREAANIMATION`), swap at once.
+- [x] **Step 5: Launch** with `ShellExecuteExW` (`SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`) on a thread with COM. The light under the key comes on at the click and fades over 180 ms after 8 s, by a one-shot timer. On error: light off at once, key dimmed to 40%, warning in the log. A later success removes the dimming.
+- [x] **Step 6: Write and run `tests/win/click.ps1`** (own `FRAME_HOME`; pins are Character Map and `C:\nowhere\gone.exe`). Expected, all `PASS`:
   - moving over a key does not change the foreground window
   - pressing without releasing starts nothing and leaves the foreground window alone
   - a click starts exactly one `charmap`, and it becomes the foreground window
   - a click on the missing app shows no dialog, and Character Map can still be launched
-- [ ] **Step 7: Commit** `launch pinned apps`. If the launched app does not come to the front, record what was tried in TD-1 before moving on; Phase 2 depends on it.
+- [x] **Step 7: Commit** `launch pinned apps`. If the launched app does not come to the front, record what was tried in TD-1 before moving on; Phase 2 depends on it.
 
 ### Task 8: Reserved space and full screen
 
@@ -347,14 +347,14 @@ The 400 ms guard compares release times, with wrapping subtraction.
 
 `height` is the bar without the hairline row. With `hide_windows_taskbar = true` the bar always sits on the monitor's bottom edge. Otherwise it sits at the bottom of the space granted, above the Windows taskbar.
 
-- [ ] **Step 1: Write the failing test** for `covers`: true for equal rects and for one 8 px larger on every side; false for a maximized window that stops 56 px short, and for a full-screen window on the other monitor. Implement it. Run `cargo test appbar`: 1 passed.
-- [ ] **Step 2: Implement.** `ABN_POSCHANGED` calls `update` and places the bar again. On `ABN_FULLSCREENAPP`, hide the bar if the foreground window covers **its** monitor; show it again when the notice ends. `ShellRestarted` comes from the registered message `TaskbarCreated` and registers again.
-- [ ] **Step 3: Write and run `tests/win/space.ps1`** on each monitor. Expected, all `PASS`:
+- [x] **Step 1: Write the failing test** for `covers`: true for equal rects and for one 8 px larger on every side; false for a maximized window that stops 56 px short, and for a full-screen window on the other monitor. Implement it. Run `cargo test appbar`: 1 passed.
+- [x] **Step 2: Implement.** `ABN_POSCHANGED` calls `update` and places the bar again. On `ABN_FULLSCREENAPP`, hide the bar if the foreground window covers **its** monitor; show it again when the notice ends. `ShellRestarted` comes from the registered message `TaskbarCreated` and registers again.
+- [x] **Step 3: Write and run `tests/win/space.ps1`** on each monitor. Expected, all `PASS`:
   - the work area shrinks by exactly 56 px (100%) or 70 px (125%), and is back to its first value after `--quit`
   - a borderless test window covering the monitor hides the bar within 500 ms; closing it brings the bar back
   - the same window on the other monitor leaves the bar visible
   - after killing Frame, record whether the work area recovers by itself, and write the answer in ARCHITECTURE.md, "Lifecycle and recovery"
-- [ ] **Step 4: Commit** `reserve space and step aside for full screen`.
+- [x] **Step 4: Commit** `reserve space and step aside for full screen`.
 
 ### Task 9: Sharing the edge with the Windows taskbar
 
@@ -367,10 +367,10 @@ The 400 ms guard compares release times, with wrapping subtraction.
   - `AutoHide::start(note: PathBuf) -> AutoHide` (works on its own thread), `AutoHide::finish(self)` (waits for that thread, then restores), `taskbar::restore_from_note(note: &Path)`
   - `Guard::new(bar: HWND, screen: RECT, scale: f32) -> Result<Guard>` (strip and hook; dropping it removes both)
 
-- [ ] **Step 1: Write the failing test** for `original`: note `"0"` with current 1 gives 0; note `"1"` with current 0 gives 1; no note gives the current value; an unreadable note gives the current value. Implement. Run `cargo test taskbar`: 1 passed.
-- [ ] **Step 2: Implement `AutoHide`.** Write the note (`data/taskbar.txt`) **before** changing the setting. Restore puts the value back, then deletes the note. The bar is already visible when this starts.
-- [ ] **Step 3: Implement `Guard`.** A 2 px strip (class `FrameEdge`) across the monitor's bottom edge, directly below the bar in the stacking order, and an `EVENT_OBJECT_LOCATIONCHANGE` hook on the taskbar's process that puts both back on top once the taskbar has slid away. Create it only when auto-hide is on. It hides with the bar for full screen.
-- [ ] **Step 4: Ask once.** If `hide_windows_taskbar` is absent and `may_save` is true, show a Yes/No message box before the bar is created, then save the answer. Title `Frame`. Text, exactly:
+- [x] **Step 1: Write the failing test** for `original`: note `"0"` with current 1 gives 0; note `"1"` with current 0 gives 1; no note gives the current value; an unreadable note gives the current value. Implement. Run `cargo test taskbar`: 1 passed.
+- [x] **Step 2: Implement `AutoHide`.** Write the note (`data/taskbar.txt`) **before** changing the setting. Restore puts the value back, then deletes the note. The bar is already visible when this starts.
+- [x] **Step 3: Implement `Guard`.** A 2 px strip (class `FrameEdge`) across the monitor's bottom edge, directly below the bar in the stacking order, and an `EVENT_OBJECT_LOCATIONCHANGE` hook on the taskbar's process that puts both back on top once the taskbar has slid away. Create it only when auto-hide is on. It hides with the bar for full screen.
+- [x] **Step 4: Ask once.** If `hide_windows_taskbar` is absent and `may_save` is true, show a Yes/No message box before the bar is created, then save the answer. Title `Frame`. Text, exactly:
 
 > Hide the Windows taskbar while Frame is running?
 >
@@ -378,15 +378,15 @@ The 400 ms guard compares release times, with wrapping subtraction.
 >
 > Choose No to keep both. Frame will sit above it.
 
-- [ ] **Step 5: Every way out.** `Quit` calls `finish`. `WM_ENDSESSION` with a true `wParam` calls `restore_from_note` inside the window procedure, because Windows may end the process as soon as it returns. `ShellRestarted` creates the guard again.
-- [ ] **Step 6: Write and run `tests/win/taskbar.ps1`,** building on `prototypes/phase0/selfhide-test.ps1`. Expected, all `PASS`:
+- [x] **Step 5: Every way out.** `Quit` calls `finish`. `WM_ENDSESSION` with a true `wParam` calls `restore_from_note` inside the window procedure, because Windows may end the process as soon as it returns. `ShellRestarted` creates the guard again.
+- [x] **Step 6: Write and run `tests/win/taskbar.ps1`,** building on `prototypes/phase0/selfhide-test.ps1`. Expected, all `PASS`:
   - the setting turns on while running and is restored by `--quit`
   - after a kill it stays on; the next run plus `--quit` restores the first value
   - sending `WM_ENDSESSION` to the bar restores it
   - 8 s after start, the mouse at the bottom edge, on and beside the bar, does not raise the taskbar
   - with `hide_windows_taskbar = false`, the setting never changes and the bar sits above the taskbar
-- [ ] **Step 7: Check with the owner present:** press the Windows key while Frame runs. The Windows taskbar should appear, and Frame should be back on top after it hides. Restart Explorer once: the bar, the reserved space and the guard come back. Record both in TD-7.
-- [ ] **Step 8: Commit** `share the screen edge with the Windows taskbar`.
+- [ ] **Step 7: Check with the owner present** (Windows key done by script; a real Explorer restart is open)**:** press the Windows key while Frame runs. The Windows taskbar should appear, and Frame should be back on top after it hides. Restart Explorer once: the bar, the reserved space and the guard come back. Record both in TD-7.
+- [x] **Step 8: Commit** `share the screen edge with the Windows taskbar`.
 
 ### Task 10: Clock and battery
 
@@ -400,24 +400,24 @@ The 400 ms guard compares release times, with wrapping subtraction.
   - `Scene::set_clock(&mut self, text: &str) -> Result<()>`, `Scene::set_battery(&mut self, percent: Option<u8>) -> Result<()>`
   - `Event::Minute`, `Event::PowerChanged`
 
-- [ ] **Step 1: Font.** Ask the owner before downloading `Inter-4.1.zip` (SIL Open Font License) from `github.com/rsms/inter/releases`. Take only `InterVariable.ttf` and `LICENSE.txt`.
-- [ ] **Step 2: Write the failing test:** `ms_to_next_minute(0, 0) == 60_020`, `(59, 990) == 30`, `(30, 500) == 29_520`. The extra 20 ms stops the timer from firing just before the change. Implement. Run `cargo test clock`: 1 passed.
-- [ ] **Step 3: Text.** Load the font from memory (`CreateInMemoryFontFileLoader`), axes `wght` 600 and automatic `opsz`, tabular figures, tracking -0.006 em, size 14 × scale, white, greyscale antialiasing. If Inter fails to load, log it and use Segoe UI Variable Text. Use this for the letters in Task 6 too.
-- [ ] **Step 4: Clock.** `GetTimeFormatEx` with the user's locale and `TIME_NOSECONDS | TIME_NOTIMEMARKER`, left aligned in `layout.left`. One-shot timer to the next minute. Read again on `WM_TIMECHANGE`, `WM_SETTINGCHANGE` and wake from sleep.
-- [ ] **Step 5: Battery.** Glyph, 6 px, then the number with `%`, right aligned in `layout.right`. Update from `RegisterPowerSettingNotification` (`GUID_BATTERY_PERCENTAGE_REMAINING`). No battery: show nothing and keep the space, so the keys stay centred.
-- [ ] **Step 6: Check.** The minute changes within 1 s of the Windows clock. The percentage equals `(Get-CimInstance Win32_Battery).EstimatedChargeRemaining` within 1. Run `look.ps1` at 100% and 125%: digits sharp, `100%` and `12:59` fit in 72 px. Measure private working set with and without Inter; if Inter costs more than 5 MB, stop and report before going on.
-- [ ] **Step 7: Commit** `add clock and battery`.
+- [x] **Step 1: Font.** Ask the owner before downloading `Inter-4.1.zip` (SIL Open Font License) from `github.com/rsms/inter/releases`. Take only `InterVariable.ttf` and `LICENSE.txt`.
+- [x] **Step 2: Write the failing test:** `ms_to_next_minute(0, 0) == 60_020`, `(59, 990) == 30`, `(30, 500) == 29_520`. The extra 20 ms stops the timer from firing just before the change. Implement. Run `cargo test clock`: 1 passed.
+- [x] **Step 3: Text.** Load the font from memory (`CreateInMemoryFontFileLoader`), axes `wght` 600 and automatic `opsz`, tabular figures, tracking -0.006 em, size 14 × scale, white, greyscale antialiasing. If Inter fails to load, log it and use Segoe UI Variable Text. Use this for the letters in Task 6 too.
+- [x] **Step 4: Clock.** `GetTimeFormatEx` with the user's locale and `TIME_NOSECONDS | TIME_NOTIMEMARKER`, left aligned in `layout.left`. One-shot timer to the next minute. Read again on `WM_TIMECHANGE`, `WM_SETTINGCHANGE` and wake from sleep.
+- [x] **Step 5: Battery.** Glyph, 6 px, then the number with `%`, right aligned in `layout.right`. Update from `RegisterPowerSettingNotification` (`GUID_BATTERY_PERCENTAGE_REMAINING`). No battery: show nothing and keep the space, so the keys stay centred.
+- [x] **Step 6: Check.** The minute changes within 1 s of the Windows clock. The percentage equals `(Get-CimInstance Win32_Battery).EstimatedChargeRemaining` within 1. Run `look.ps1` at 100% and 125%: digits sharp, `100%` and `12:59` fit in 72 px. Measure private working set with and without Inter; if Inter costs more than 5 MB, stop and report before going on.
+- [x] **Step 7: Commit** `add clock and battery`.
 
 ### Task 11: Measure and close the phase
 
 **Files:** Create `tests/win/bench.ps1`, `tests/win/latency.ps1`. Modify `docs/PERFORMANCE_BUDGET.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `TECHNICAL_DECISIONS.md`.
 
-- [ ] **Step 1: `bench.ps1`,** from `prototypes/phase0/frame-bench.ps1`: seven launches with a warm icon cache; median `visible_ms` and `icons_ms`; then 60 s idle and 20 s measured: private working set, commit, threads, CPU. Expected: inside every budget in Global Constraints.
-- [ ] **Step 2: `latency.ps1`:** 20 times, move the mouse from the desktop onto a key and poll one pixel of the key until it changes. Report median and worst, and the cost of one poll. Target: median within two frames of that monitor (33 ms at 60 Hz, 14 ms at 144 Hz) plus one poll.
-- [ ] **Step 3: Sizes.** Run `look.ps1` with `size = "compact"` and `"large"`. Show both to the owner; they are proposals in the spec.
+- [x] **Step 1: `bench.ps1`,** from `prototypes/phase0/frame-bench.ps1`: seven launches with a warm icon cache; median `visible_ms` and `icons_ms`; then 60 s idle and 20 s measured: private working set, commit, threads, CPU. Expected: inside every budget in Global Constraints.
+- [x] **Step 2: `latency.ps1`:** 20 times, move the mouse from the desktop onto a key and poll one pixel of the key until it changes. Report median and worst, and the cost of one poll. Target: median within two frames of that monitor (33 ms at 60 Hz, 14 ms at 144 Hz) plus one poll.
+- [x] **Step 3: Sizes.** Run `look.ps1` with `size = "compact"` and `"large"`. Show both to the owner; they are proposals in the spec.
 - [ ] **Step 4: With the owner:** unplug and reconnect the second display; change its scale from 100% to 125% and back; sleep and wake. The bar is on the chosen monitor, at the right size, with no stuck key.
-- [ ] **Step 5: Run every script in `tests/win` once more,** then go through the exit criteria in ROADMAP.md one by one and write the result beside each. Anything not checked is written as not checked.
-- [ ] **Step 6: Commit** `record phase 1 measurements`.
+- [x] **Step 5: Run every script in `tests/win` once more,** then go through the exit criteria in ROADMAP.md one by one and write the result beside each. Anything not checked is written as not checked.
+- [x] **Step 6: Commit** `record phase 1 measurements`.
 
 ## For the owner to confirm
 

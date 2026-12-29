@@ -1,4 +1,5 @@
 //! The drawing device, and pictures handed to the compositor.
+use super::text::Type;
 use crate::ui::raster::Image;
 use windows::{
     Graphics::{
@@ -13,7 +14,6 @@ use windows::{
             Direct2D::{Common::*, *},
             Direct3D::*,
             Direct3D11::*,
-            DirectWrite::*,
             Dxgi::{Common::*, *},
         },
         System::{
@@ -43,7 +43,7 @@ pub struct Gfx {
     /// The one curve all motion uses.
     pub ease: CubicBezierEasingFunction,
     device: CompositionGraphicsDevice,
-    write: IDWriteFactory,
+    text: Type,
 }
 
 /// A line of text, drawn and measured.
@@ -80,9 +80,7 @@ impl Gfx {
         };
         let ease =
             compositor.CreateCubicBezierEasingFunction(Vector2 { x: 0.22, y: 1.0 }, Vector2 { x: 0.36, y: 1.0 })?;
-        // SAFETY: plain object creation.
-        let write = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        Ok(Self { compositor, ease, device, write })
+        Ok(Self { compositor, ease, device, text: Type::new()? })
     }
 
     /// Uploads a picture.
@@ -133,35 +131,20 @@ impl Gfx {
     }
 
     /// One line of white text. `size` is in physical pixels and is not rounded.
-    pub fn text(&self, text: &str, size: f32, weight: i32, tracking_em: f32) -> Result<TextSurface> {
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        let all = DWRITE_TEXT_RANGE { startPosition: 0, length: wide.len() as u32 };
-        // SAFETY: the layout copies the text; ranges stay inside it.
-        unsafe {
-            let family = w!("Segoe UI Variable Text");
-            let (style, stretch) = (DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL);
-            let weight = DWRITE_FONT_WEIGHT(weight);
-            let format = self.write.CreateTextFormat(family, None, weight, style, stretch, size, w!("en-us"))?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let layout: IDWriteTextLayout1 = self.write.CreateTextLayout(&wide, &format, f32::MAX, f32::MAX)?.cast()?;
-            layout.SetCharacterSpacing(0.0, tracking_em * size, 0.0, all)?;
-            // Digits of equal width, so that a changing number does not move.
-            let digits = self.write.CreateTypography()?;
-            let tabular = DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 };
-            digits.AddFontFeature(tabular)?;
-            layout.SetTypography(&digits, all)?;
-            let mut m = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut m)?;
-            let (w, h) = (m.widthIncludingTrailingWhitespace.ceil() as i32 + 1, m.height.ceil() as i32);
-            let brush = self.surface(w.max(1), h.max(1), |dc, at| {
-                let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    pub fn text(&self, text: &str, size: f32, weight: f32, tracking_em: f32) -> Result<TextSurface> {
+        let line = self.text.line(text, size, weight, tracking_em)?;
+        let brush = self.surface(line.w, line.h, |dc, at| {
+            let white = D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+            // SAFETY: called between BeginDraw and EndDraw, on the context they gave out.
+            unsafe {
                 // Coloured fringes would be wrong once DWM moves or fades the text.
                 dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-                dc.DrawTextLayout(at, &layout, &dc.CreateSolidColorBrush(&white, None)?, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                Ok(())
-            })?;
-            Ok(TextSurface { brush, w: w.max(1), h: h.max(1) })
-        }
+                let ink = dc.CreateSolidColorBrush(&white, None)?;
+                dc.DrawTextLayout(at, &line.layout, &ink, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            Ok(())
+        })?;
+        Ok(TextSurface { brush, w: line.w, h: line.h })
     }
 
     pub fn sprite(&self, brush: &CompositionSurfaceBrush, w: i32, h: i32) -> Result<SpriteVisual> {
