@@ -3,7 +3,7 @@ pub mod gfx;
 mod text;
 
 use crate::{
-    model::pointer::Look,
+    model::{apps::Light, pointer::Look},
     ui::{
         layout::{Layout, RectI},
         raster::{self, Image},
@@ -24,15 +24,30 @@ use windows_numerics::{Vector2, Vector3};
 /// Opacity of an app that is missing or did not open.
 const MISSING: f32 = 0.4;
 
-/// Dropping it takes everything off the window. A window can have only one, so drop the old one first.
+/// The connection between a window and what is drawn on it. A window can have only one at a time.
+pub struct Canvas(DesktopWindowTarget);
+
+impl Canvas {
+    pub fn new(g: &Gfx, window: HWND) -> Result<Self> {
+        let interop: ICompositorDesktopInterop = g.compositor.cast()?;
+        // SAFETY: the window belongs to this thread and outlives the canvas.
+        Ok(Self(unsafe { interop.CreateDesktopWindowTarget(window, false)? }))
+    }
+}
+
+/// Everything on the bar for one row of keys. Making another on the same canvas replaces it at once.
 pub struct Scene {
     keys: Vec<Key>,
     children: VisualCollection,
     clock: Side,
     battery: Side,
     scale: f32,
+    /// Off until the first state is set, so that a new scene appears as it is.
     animate: bool,
-    _target: DesktopWindowTarget,
+    /// One light for the whole bar. It moves from key to key.
+    ring: SpriteVisual,
+    ring_pad: i32,
+    active: Option<usize>,
 }
 
 /// A group beside the keys, replaced as a whole when it changes.
@@ -48,6 +63,7 @@ struct Key {
     /// The lighter face, faded in on hover.
     hover: SpriteVisual,
     light: SpriteVisual,
+    lit: Light,
     look: Look,
     dimmed: bool,
     /// Where the icon goes, inside the key.
@@ -56,19 +72,19 @@ struct Key {
 }
 
 impl Scene {
-    pub fn new(g: &Gfx, window: HWND, l: &Layout, bar: &Image, p: &Palette, animate: bool) -> Result<Self> {
-        // SAFETY: the window belongs to this thread and outlives the scene.
-        let target =
-            unsafe { g.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)? };
+    pub fn new(g: &Gfx, canvas: &Canvas, l: &Layout, bar: &Image, p: &Palette) -> Result<Self> {
         let root = g.compositor.CreateContainerVisual()?;
         root.SetSize(Vector2 { x: l.w as f32, y: l.h as f32 })?;
-        target.SetRoot(&root)?;
         let children = root.Children()?;
         children.InsertAtTop(&g.sprite(&g.image(bar)?, bar.w, bar.h)?)?;
 
         let (face, lit) = (g.image(&raster::key(l, false))?, g.image(&raster::key(l, true))?);
         let strip = raster::strip(l.scale, p.glow);
         let glow = g.image(&strip)?;
+        let picture = raster::ring(l, p);
+        let ring = g.sprite(&g.image(&picture)?, picture.w, picture.h)?;
+        ring.SetOpacity(0.0)?;
+        children.InsertAtTop(&ring)?;
         let mut keys = vec![];
         for (i, k) in l.keys.iter().enumerate() {
             let all = g.compositor.CreateContainerVisual()?;
@@ -84,8 +100,19 @@ impl Scene {
             children.InsertAtTop(&all)?;
             let icon = l.icon_rect(i);
             let icon_at = RectI { x: icon.x - k.x, y: icon.y - k.y, ..icon };
-            keys.push(Key { all, home: *k, hover, light, look: Look::Normal, dimmed: false, icon_at, icon: None });
+            keys.push(Key {
+                all,
+                home: *k,
+                hover,
+                light,
+                lit: Light::Off,
+                look: Look::Normal,
+                dimmed: false,
+                icon_at,
+                icon: None,
+            });
         }
+        canvas.0.SetRoot(&root)?;
         let side = |at| Side { at, shown: None };
         Ok(Self {
             keys,
@@ -93,8 +120,10 @@ impl Scene {
             battery: side(l.right),
             children,
             scale: l.scale,
-            animate,
-            _target: target,
+            animate: false,
+            ring,
+            ring_pad: raster::ring_pad(l.scale),
+            active: None,
         })
     }
 
@@ -162,11 +191,48 @@ impl Scene {
         Ok(())
     }
 
-    /// The light under a key. It comes on at once and goes out gently.
-    pub fn set_light(&mut self, g: &Gfx, key: usize, on: bool) -> Result<()> {
-        // The bar may have been rebuilt with fewer keys since the launch.
-        let Some(Key { light: v, .. }) = self.keys.get(key) else { return Ok(()) };
-        if on { fade(g, v, 1.0, 0, false) } else { fade(g, v, 0.0, LIGHT_MS, self.animate) }
+    /// From now on, changes are animated if `on`.
+    pub fn animate(&mut self, on: bool) {
+        self.animate = on;
+    }
+
+    /// The light under a key. It comes on at once and goes out gently. The active app has the ring instead.
+    pub fn set_light(&mut self, g: &Gfx, key: usize, light: Light) -> Result<()> {
+        let Some(k) = self.keys.get_mut(key) else { return Ok(()) };
+        if std::mem::replace(&mut k.lit, light) == light {
+            return Ok(());
+        }
+        match light {
+            Light::Running => fade(g, &k.light, 1.0, 0, false),
+            Light::Minimized => fade(g, &k.light, MINIMIZED, LIGHT_MS, self.animate),
+            Light::Off | Light::Active => fade(g, &k.light, 0.0, LIGHT_MS, self.animate),
+        }
+    }
+
+    /// Moves the ring to a key, or puts it out.
+    pub fn set_active(&mut self, g: &Gfx, key: Option<usize>) -> Result<()> {
+        let old = std::mem::replace(&mut self.active, key);
+        if old == key {
+            return Ok(());
+        }
+        let Some(to) = key.and_then(|k| self.keys.get(k)) else {
+            return fade(g, &self.ring, 0.0, LIGHT_MS, self.animate);
+        };
+        let place = at(to.home.x - self.ring_pad, to.home.y - self.ring_pad);
+        let near = old.zip(key).is_some_and(|(a, b)| a.abs_diff(b) <= SLIDE_KEYS);
+        if near && self.animate {
+            let a = g.compositor.CreateVector3KeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, place, &g.ease)?;
+            a.SetDuration(span(LIGHT_MS)?)?;
+            self.ring.StartAnimation(h!("Offset"), &a)?;
+        } else {
+            self.ring.StopAnimation(h!("Offset"))?;
+            self.ring.SetOffset(place)?;
+            if self.animate {
+                fade(g, &self.ring, 0.0, 0, false)?;
+            }
+        }
+        fade(g, &self.ring, 1.0, LIGHT_MS, self.animate)
     }
 
     pub fn set_dimmed(&mut self, key: usize, on: bool) -> Result<()> {
@@ -181,6 +247,14 @@ impl Scene {
 
 const HOVER_MS: u64 = 120;
 const LIGHT_MS: u64 = 180;
+/// Strength of the light when every window is minimized.
+const MINIMIZED: f32 = 0.45;
+/// The ring slides this far. Beyond, it would only be a blur, so it fades over instead.
+const SLIDE_KEYS: usize = 4;
+
+fn span(ms: u64) -> Result<windows::Foundation::TimeSpan> {
+    std::time::Duration::from_millis(ms).try_into().map_err(|_| E_INVALIDARG.into())
+}
 
 /// Starts from whatever the opacity is now, so it can be turned around halfway.
 fn fade(g: &Gfx, v: &SpriteVisual, to: f32, ms: u64, animate: bool) -> Result<()> {
@@ -190,7 +264,7 @@ fn fade(g: &Gfx, v: &SpriteVisual, to: f32, ms: u64, animate: bool) -> Result<()
     }
     let a = g.compositor.CreateScalarKeyFrameAnimation()?;
     a.InsertKeyFrameWithEasingFunction(1.0, to, &g.ease)?;
-    a.SetDuration(std::time::Duration::from_millis(ms).try_into().map_err(|_| Error::from(E_INVALIDARG))?)?;
+    a.SetDuration(span(ms)?)?;
     v.StartAnimation(h!("Opacity"), &a)
 }
 

@@ -62,6 +62,8 @@ The finished phase 1 bar: five apps, clock, battery, Inter built in. Same PC, 20
 | Threads at idle | 20 | 11 |
 | Mouse arrives on a key, key changes on screen, median | 2 frames | 21 ms, of which up to 7 ms is the measuring |
 
+With window tracking (phase 2a): visible after 73 ms, 7.8 MB private, 13 threads, still 0 ms of CPU in 20 s idle.
+
 Inter added nothing measurable to the private working set and 0.8 MB to the program.
 
 **The finding that matters:** changing the reserved space stops every window on the desktop for 0.5 to 0.6 s, not only ours. Reserving first made the bar appear after 0.7 s. It now reserves after the bar and its icons are visible.

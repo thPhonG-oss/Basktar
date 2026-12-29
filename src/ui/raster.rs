@@ -99,6 +99,34 @@ pub fn key(l: &Layout, hover: bool) -> Image {
     })
 }
 
+/// Room around the key for the ring and its halo.
+pub fn ring_pad(scale: f32) -> i32 {
+    ((HALO_BLUR + HALO_SPREAD) * scale).ceil() as i32
+}
+
+/// The light around the active app's key: a thin line and a soft halo, only outside the key.
+pub fn ring(l: &Layout, p: &Palette) -> Image {
+    let (pad, s) = (ring_pad(l.scale), l.scale);
+    let (w, h) = (l.key.0 + 2 * pad, l.key.1 + 2 * pad);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let key = RectF { cx, cy, hw: l.key.0 as f32 / 2.0, hh: l.key.1 as f32 / 2.0 };
+    let (Rgb(line_rgb), Rgb(halo_rgb)) = (p.glow, p.halo.rgb);
+    draw(w, h, |x, y| {
+        let d = rounded(x, y, &key, KEY_RADIUS * s);
+        let outside = 1.0 - cover(d);
+        let line = cover(d - RING_WIDTH * s) * outside;
+        // A blurred edge: half strength at the edge of the spread. The curve is close to a Gaussian's.
+        let sigma = HALO_BLUR * s / 2.0;
+        let halo = p.halo.alpha * outside / (1.0 + (1.7 * (d - HALO_SPREAD * s) / sigma).exp());
+        let alpha = line + halo * (1.0 - line);
+        let mix = |i: usize| {
+            let sum = f32::from(line_rgb[i]) * line + f32::from(halo_rgb[i]) * halo * (1.0 - line);
+            if alpha > 0.0 { sum / alpha } else { 0.0 }
+        };
+        [mix(0), mix(1), mix(2), alpha]
+    })
+}
+
 /// Light leaking out from under a running app's key. Its top edge belongs at the key's bottom edge.
 pub fn strip(scale: f32, glow: Rgb) -> Image {
     let reach = 2.0 * LIGHT_FALLOFF;
@@ -227,6 +255,21 @@ mod tests {
             }
         }
         assert!(rects.len() < 60, "{}", rects.len());
+    }
+
+    #[test]
+    fn ring_is_a_thin_line_with_a_soft_halo() {
+        let l = five_keys();
+        let r = ring(&l, &crate::ui::tokens::palette(crate::config::SceneChoice::Ember, false));
+        let pad = ring_pad(l.scale);
+        assert_eq!((r.w, r.h), (48 + 2 * pad, 44 + 2 * pad));
+        let y = r.h / 2;
+        // Just outside the key's left edge the line is at full strength; inside there is nothing.
+        assert_eq!(r.at(pad - 1, y), [168, 210, 255, 255]);
+        assert_eq!(r.at(pad + 1, y), CLEAR);
+        let halo = |d: i32| r.at(pad - 1 - d, y)[3];
+        assert!(halo(3) > 50 && halo(3) > halo(6) && halo(12) < 13, "{} {} {}", halo(3), halo(6), halo(12));
+        assert_eq!(r.at(0, y)[3], r.at(r.w - 1, y)[3]);
     }
 
     #[test]

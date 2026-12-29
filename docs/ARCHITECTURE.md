@@ -46,7 +46,7 @@ Windows adds threads of its own: the first spike showed 7 to 10 with none create
 
 ## Window tracking
 
-Take one `EnumWindows` snapshot at startup, after hooks are registered so nothing falls in the gap. Then follow events:
+Take one `EnumWindows` snapshot at startup, after hooks are registered so nothing falls in the gap. It takes about 1 ms, so it happens before the bar is first drawn. Then follow events:
 
 | Need | Event |
 | --- | --- |
@@ -70,22 +70,30 @@ First match wins:
 4. For `ApplicationFrameWindow`, repeat step 3 with the process of its child `CoreWindow`.
 5. Full path of the executable (`QueryFullProcessImageName`).
 
+A window belongs to a key if they share any of these. The one exception is an ID with `!` or `_crx_`, which marks a packaged app or an installed web app: then only the ID counts, or a web app would land on its browser's key. The settings override (1) is not built yet.
+
+For a pin that names an application ID, a worker asks the shell for the executable behind it. That took 180 ms for four pins, too long to wait for at startup.
+
 ### Edge cases to test
 
-| Case | Expected difficulty |
+| Case | State |
 | --- | --- |
-| Store apps hosted by `ApplicationFrameHost` | Child window appears late; retry on the next event |
-| Browser web apps | Share an executable, differ by window ID; step 2 handles it |
-| Elevated apps | Reading the path should work; controlling the window may not |
-| Hung apps | Use `ShowWindowAsync`, and never send a blocking message to another app |
-| Reused window handles | Key by handle plus process ID, and drop on `DESTROY` |
-| Splash screens | Appear briefly, then vanish; may need a short delay before showing |
+| Store apps hosted by `ApplicationFrameHost` | Built, **not tested**. The child window can appear late; the title event that follows is used to look again. |
+| Browser web apps | Unit tested. Not tried with a real one. |
+| Elevated apps | Reading the path should work. If Windows refuses to minimize or raise one, that is logged and nothing else changes. **Not tested.** |
+| Hung apps | Tested with a frozen process in front, behind and minimized: the bar answered in about 20 ms. Only calls that do not wait are used. |
+| Reused window handles | A window is dropped on `HIDE` and `DESTROY`, so a reused handle starts as a new window |
+| Splash screens and very short windows | Twenty windows in two seconds leave nothing behind. The row changes at most every 30 ms. An empty key waits 400 ms, so a splash screen that closes before the real window opens does not make it blink. |
+| Dialogs | Tested. A dialog counts as its owner. Do not use `GA_ROOTOWNER` for that: it stops at owned windows that are not popups, which includes every WinForms dialog. |
+| Other virtual desktops | Their windows are cloaked, so they leave the bar until the person returns. **Not tested.** |
 
 ### Activation
 
 Windows restricts which process may change the foreground window. A process that received the last input event is one of the allowed cases ([documented](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow)), and a click on the bar should qualify. **Untested** for a window that itself never activates; this is the first thing Phase 2 checks.
 
-Measured in Phase 1: an app started by one click comes to the front. After a double click it opens behind the current app (2 of 2 times). Windows compares the app's start with the last click, and the second click is newer. `AllowSetForegroundWindow` succeeds but does not help, because it only covers apps that ask to come forward. The fix is to bring the new window forward ourselves once window tracking exists.
+Measured: a click on the bar may bring another app forward, restore it, and raise a window that has only just appeared. After a double click Windows leaves a new app behind, because the second click is newer than its start. So Frame raises the first window of an app it launched, unless the person has moved on to something else.
+
+When a foreground event arrives, `GetForegroundWindow` can still name the previous window for a moment. Use the window named in the event. A click asks once more, because by then the answer is settled.
 
 ## Bar window
 

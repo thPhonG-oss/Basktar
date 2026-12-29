@@ -6,3 +6,4 @@ pub mod monitor;
 pub mod status;
 pub mod taskbar;
 pub mod window;
+pub mod windows;

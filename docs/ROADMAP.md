@@ -33,6 +33,10 @@ Also not checked: sleep and wake, a real restart of Explorer (only the notice wa
 
 ## Phase 2: functional taskbar
 
+Split in three. **2a, running apps,** is built ([plan](superpowers/plans/2026-12-30-phase-2a-running-apps.md)): tracking, grouping, the running and active light, and raise, minimize and restore. Next are **2b**, the popups (tooltip, app menu, window list), which need a drawing first, and **2c**, keyboard and screen reader.
+
+Until 2b, clicking an app with several windows goes through them one by one instead of showing a list.
+
 1. First, a check that a bar that never activates may activate other windows, including an app that was started with a double click, and drawings for the app menu, window list and tooltip.
 2. Window tracking and grouping, tested on the pure model.
 3. Running and active states, then activate, minimize and restore.

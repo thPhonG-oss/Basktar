@@ -99,7 +99,7 @@ def screen(bg,inner,w=1920,h=1080,r=0): return f'<div style="position: relative;
 def at(x,c): return f'<div style="position: absolute; {x}">{c}</div>'
 def center(b,c): return at(f'left: 0; right: 0; bottom: {b}px; display: flex; justify-content: center',c)
 def preview(names,out):
-    h=''; js=(ROOT.parent/'v2/shim.js').read_text()
+    h=''; js=(ROOT.parent/'sill/shim.js').read_text()
     for n in names:
         s=(P/f'{n}.dc.html').read_text(encoding='utf-8'); css=re.search(r'<style>(.*?)</style>',s,re.S)[1]; body=re.search(r'</helmet>(.*?)</x-dc>',s,re.S)[1]; cl=re.search(r'data-props=.*?>\n(.*?)</script>',s,re.S)[1]; i=n.replace('-','_')
         h+=f'<style>{css}</style><template id="t{i}">{body}</template><div class="fr" id="{i}" style="width:{SIZE[n][1]}px;margin-bottom:24px"></div>'; js+=f'B.{i}=mount(document.getElementById("{i}"),document.getElementById("t{i}").content,({cl.strip()}),{{}});'

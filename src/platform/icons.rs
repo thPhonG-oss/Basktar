@@ -1,5 +1,5 @@
 //! App icons from the Windows shell. Slow (tens of milliseconds each), so they load on a worker and are cached.
-use crate::{app::Event, config::Pin, platform::window::Sender, ui::raster::premultiply};
+use crate::{app::Event, platform::window::Sender, ui::raster::premultiply};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -9,29 +9,29 @@ use windows::{
     core::*,
 };
 
-/// Loads the icon of every pin at `px` and sends each as `Event::Icon`: first what the cache holds, then what the
-/// shell says now, if that differs. A changed icon therefore corrects itself. `generation` comes back with each event.
-pub fn load(pins: Vec<Pin>, px: i32, dir: PathBuf, generation: u32, to: Sender) {
+/// Loads the icon of every app at `px` and sends each as `Event::Icon`: first what the cache holds, then what the
+/// shell says now, if that differs. A changed icon therefore corrects itself.
+pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, to: Sender) {
     let work = move || {
-        let send = |key, result| to.send(Event::Icon { generation, key, result });
-        let cached: Vec<_> = pins.iter().map(|p| read_cached(&dir, &p.path, px)).collect();
-        for (key, bits) in cached.iter().enumerate() {
+        let send = |path: &String, result| to.send(Event::Icon { path: path.clone(), px, result });
+        let cached: Vec<_> = paths.iter().map(|p| read_cached(&dir, p, px)).collect();
+        for (path, bits) in paths.iter().zip(&cached) {
             if let Some(bits) = bits {
-                send(key, Ok(bits.clone()));
+                send(path, Ok(bits.clone()));
             }
         }
         // SAFETY: paired with CoUninitialize below; every shell object is dropped before that.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        for (key, pin) in pins.iter().enumerate() {
-            match from_shell(&pin.path, px) {
-                Ok(bits) if cached[key].as_ref() == Some(&bits) => {}
+        for (path, old) in paths.iter().zip(&cached) {
+            match from_shell(path, px) {
+                Ok(bits) if old.as_ref() == Some(&bits) => {}
                 Ok(bits) => {
-                    if let Err(e) = write_cached(&dir, &pin.path, px, &bits) {
-                        tracing::warn!("icon of {} not cached: {e}", pin.name);
+                    if let Err(e) = write_cached(&dir, path, px, &bits) {
+                        tracing::warn!("icon of {path} not cached: {e}");
                     }
-                    send(key, Ok(bits));
+                    send(path, Ok(bits));
                 }
-                Err(e) => send(key, Err(e.message())),
+                Err(e) => send(path, Err(e.message())),
             }
         }
         if com.is_ok() {
