@@ -9,6 +9,7 @@ pub enum Glyph {
     Plus,
     Pin,
     Close,
+    Search,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

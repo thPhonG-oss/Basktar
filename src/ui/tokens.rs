@@ -25,6 +25,20 @@ pub const MENU_PAD: f32 = 12.0;
 pub const MENU_PAD_BOTTOM: f32 = 10.0;
 /// Between the bar and what floats above it.
 pub const FLOAT_GAP: f32 = 8.0;
+/// The launcher: its least width, and its height above the bar.
+pub const LAUNCHER_W: f32 = 640.0;
+pub const LAUNCHER_H: f32 = 308.0;
+pub const LAUNCHER_SIDE: f32 = 24.0;
+pub const LAUNCHER_TOP: f32 = 22.0;
+pub const LAUNCHER_BOTTOM: f32 = 10.0;
+/// One app in it: height, distance, and the picture inside.
+pub const CELL_H: f32 = 104.0;
+pub const CELL_GAP: f32 = 4.0;
+pub const CELL_RADIUS: f32 = 16.0;
+pub const CELL_TOP: f32 = 14.0;
+pub const CELL_ICON: f32 = 52.0;
+pub const FIELD_H: f32 = 50.0;
+pub const FIELD_RADIUS: f32 = 16.0;
 /// The name of an app above its key.
 pub const TIP_H: f32 = 29.0;
 pub const TIP_SIDE: f32 = 11.0;
@@ -161,6 +175,9 @@ mod tests {
             assert_eq!(ours, hex(&t["color"][name]), "{name}");
         }
         near("ROW_RADIUS", ROW_RADIUS, &t["radius"]["row"]);
+        near("LAUNCHER_H", LAUNCHER_H + 56.0, &t["panel"]["launcher"]["height"]);
+        near("FIELD_RADIUS", FIELD_RADIUS, &t["radius"]["field"]);
+        near("CELL_RADIUS", CELL_RADIUS, &t["radius"]["tile"]);
         near("TIP_RADIUS", TIP_RADIUS, &t["radius"]["tooltip"]);
         for (choice, name) in
             [(SizeChoice::Compact, "compact"), (SizeChoice::Regular, "regular"), (SizeChoice::Large, "large")]

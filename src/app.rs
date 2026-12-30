@@ -7,6 +7,7 @@ use crate::{
         focus::{Do, Focus, Press},
         menu::{Command, Menu},
         pointer::{Input, Look, Pointer},
+        search::Entry,
     },
     platform::{
         access::{Access, Ask, Item, Kind},
@@ -17,6 +18,7 @@ use crate::{
         popup,
         status::{self, BatteryNotice},
         taskbar::Guard,
+        typing,
         window::{self, Mouse, Sender},
         windows::{self, Notice, Tracker},
     },
@@ -56,6 +58,11 @@ pub enum Event {
     },
     /// Alt + B.
     Hotkey,
+    /// The installed apps.
+    Installed(Vec<Entry>),
+    /// The text in the launcher may have changed. It is not carried along, so that it cannot end up in the log.
+    Typed,
+    LauncherKey(typing::Key),
     /// A screen reader wants something done with a key of the bar, or a row of a menu.
     Reader {
         kind: Kind,
@@ -334,6 +341,7 @@ impl App {
             Event::Quit => return ControlFlow::Break(Ok(())),
             Event::Popup(input) => self.popup_input(input),
             Event::Hotkey => self.hotkey(),
+            Event::Installed(_) | Event::Typed | Event::LauncherKey(_) => {}
             Event::Reader { kind: Kind::Bar, id, ask } => self.reader_asks(id, ask),
             Event::Reader { kind: Kind::Menu, id, ask } => {
                 let Some(p) = &mut self.popup else { return ControlFlow::Continue(()) };
