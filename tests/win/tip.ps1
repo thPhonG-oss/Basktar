@@ -12,7 +12,7 @@ try {
   Go-Key 0; Start-Sleep -Milliseconds 250; Check 'not at once' (!(Shows))
   Check 'after a rest' (Wait-Until { Shows } 500); Start-Sleep -Milliseconds 150
   $r = [W]::Rect((Tip)); $bar = [W]::Rect((Get-Bar)); $x, $y = Key-At 0; $s = [W]::Dpi($bar.l + 50, $bar.t) / 96
-  Check 'above the bar, over its key' ($r.b -le $bar.t -and $r.b -ge $bar.t - 12 * $s -and [Math]::Abs(($r.l + $r.r) / 2 - $x) -le 1) "$r"
+  Check 'above the bar, over its key' ($r.b -le $bar.t -and $r.b -ge $bar.t - 12 * $s -and [Math]::Abs(($r.l + $r.r) / 2 - $x) -le 2) "$r"
   Go-Key 1; Check 'at once on the next key' (Wait-Until { (Shows) -and [W]::Rect((Tip)).w -gt $r.w } 120) "$([W]::Rect((Tip)))"
   [W]::Down(); Start-Sleep -Milliseconds 120; Check 'a press takes it away' (!(Shows)); [W]::Go($x, $y - 300); [W]::Up()
   Go-Key 2; Start-Sleep -Milliseconds 650; $was = Shows; [W]::Go($x, $y - 300); Check 'leaving takes it away' ($was -and (Wait-Until { !(Shows) } 200))

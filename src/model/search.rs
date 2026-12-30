@@ -141,6 +141,18 @@ pub fn walk(at: usize, step: Step, count: usize) -> usize {
     }
 }
 
+/// Which result to choose once the list of apps has been renewed: the same app if it is still found, or the first.
+pub fn follow(entries: &[Entry], found: &[usize], chosen: Option<&str>) -> usize {
+    found.iter().position(|i| Some(entries[*i].id.as_str()) == chosen).unwrap_or(0)
+}
+
+/// Which end of a selection moves. Windows does not say, but the other end is where it was.
+/// `was` holds the two ends and the caret before.
+pub fn caret(was: (usize, usize, usize), now: (usize, usize)) -> usize {
+    let still = if was.2 == was.0 { was.1 } else { was.0 };
+    if now.1 == still { now.0 } else { now.1 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +250,27 @@ mod tests {
         assert_eq!((r.len(), r[0].as_str(), r[29].as_str()), (30, "X", "28"));
         remember(&mut r, "5");
         assert_eq!((r.len(), r[0].as_str(), r.iter().filter(|i| *i == "5").count()), (30, "5", 1));
+    }
+
+    #[test]
+    fn the_choice_stays_on_its_app_when_the_list_is_renewed() {
+        let entries = |names: &[&str]| -> Vec<Entry> {
+            names.iter().map(|n| Entry { id: n.to_string(), name: n.to_string(), target: None }).collect()
+        };
+        let new = entries(&["A new one", "Access", "Camera"]);
+        assert_eq!(follow(&new, &[0, 1, 2], Some("Camera")), 2);
+        assert_eq!(follow(&new, &[0, 1, 2], Some("Removed")), 0);
+        assert_eq!(follow(&new, &[], Some("Camera")), 0);
+        assert_eq!(follow(&new, &[0], None), 0);
+    }
+
+    #[test]
+    fn the_caret_is_the_end_that_moves() {
+        assert_eq!(caret((5, 5, 5), (6, 6)), 6, "typing");
+        assert_eq!(caret((5, 5, 5), (4, 5)), 4, "Shift + Left");
+        assert_eq!(caret((4, 5, 4), (0, 5)), 0, "then Shift + Home");
+        assert_eq!(caret((0, 5, 0), (5, 8)), 8, "then Shift + End, across the start");
+        assert_eq!(caret((5, 5, 5), (0, 9)), 9, "Ctrl + A");
+        assert_eq!(caret((0, 9, 9), (9, 9)), 9, "Right");
     }
 }

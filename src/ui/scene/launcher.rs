@@ -141,14 +141,15 @@ impl LauncherScene {
             v.SetOffset(at(x, y))?;
             all.InsertAtTop(v)
         };
-        let (from, to, line) = if t.text.is_empty() {
-            (0, 0, g.text("Search apps", style(TEXT_MUTED))?)
+        let (from, to, caret, line) = if t.text.is_empty() {
+            (0, 0, 0, g.text("Search apps", style(TEXT_MUTED))?)
         } else {
-            g.text_with_marks(&t.text, style(WHITE), t.from, t.to)?
+            let (from, to, line) = g.text_with_marks(&t.text, style(WHITE), t.from, t.to)?;
+            (from, to, if t.caret == t.from { from } else { to }, line)
         };
         let (caret_w, caret_h) = (px(2.0).max(1), px(22.0));
         // Scrolls only as far as the caret needs it.
-        let scroll = (to + caret_w - text_room(l)).max(0);
+        let scroll = (caret + caret_w - text_room(l)).max(0);
         if to > from {
             let i = raster::plate(to - from, px(26.0), 4.0 * l.scale, TRACK);
             put(&g.sprite(&g.image(&i)?, i.w, i.h)?, from - scroll, (h - i.h) / 2)?;
@@ -157,7 +158,7 @@ impl LauncherScene {
         let hint = if t.text.is_empty() { caret_w + px(1.0) } else { 0 };
         put(&g.sprite(&line.brush, line.w, line.h)?, hint - scroll, (h - line.h) / 2)?;
         let i = raster::plate(caret_w, caret_h, 1.0, WHITE);
-        put(&g.sprite(&g.image(&i)?, i.w, i.h)?, to - scroll, (h - caret_h) / 2)
+        put(&g.sprite(&g.image(&i)?, i.w, i.h)?, caret - scroll, (h - caret_h) / 2)
     }
 }
 

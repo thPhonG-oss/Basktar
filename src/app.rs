@@ -473,7 +473,12 @@ impl App {
                 self.dress(Some(&path));
             }
             // Of the launcher's size, or of one that is no longer shown.
-            Event::Icon { path, px, result } => self.launcher_icon(&path, px, result.ok()),
+            Event::Icon { path, px, result } => {
+                if let Err(e) = &result {
+                    tracing::warn!("no icon for {path}: {e}");
+                }
+                self.launcher_icon(&path, px, result.ok());
+            }
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
@@ -596,9 +601,6 @@ impl App {
                 if self.popup.as_ref().is_some_and(|p| p.back != Some(id)) {
                     self.close_popup(false);
                 }
-                if self.launcher.as_ref().is_some_and(|l| l.back != Some(id)) {
-                    self.close_launcher(false);
-                }
                 let front = windows::main_of(id);
                 // Looked at again, because some apps name themselves only after they show.
                 let changed = windows::describe(front).is_some_and(|w| self.opened(w));
@@ -643,7 +645,8 @@ impl App {
             let l = self.launching.remove(i);
             // Windows leaves an app behind if the mouse was clicked again since, as in a double click.
             let front = self.front();
-            if front != Some(id) && front == l.front {
+            // Someone who types in the launcher by now keeps the keyboard.
+            if self.launcher.is_none() && front != Some(id) && front == l.front {
                 windows::raise(id);
             }
         }
@@ -685,7 +688,7 @@ impl App {
     fn forget_launch(&mut self, path: &str) {
         let of_path: Vec<KeyId> = self.apps.keys().filter(|k| k.pin.path == path).map(|k| k.id).collect();
         self.launching.retain(|l| {
-            let same = l.ids.iter().any(|id| path.to_lowercase().ends_with(id.as_str()));
+            let same = l.ids.iter().any(|id| path.to_lowercase() == launcher::path_of(id).to_lowercase());
             !same && l.key.is_none_or(|k| !of_path.contains(&k))
         });
     }
@@ -723,7 +726,7 @@ impl App {
         };
         tracing::debug!(
             "row {} {} {}",
-            lights.len() - 1,
+            lights.len().saturating_sub(1),
             active.map_or("-".into(), key_label),
             lights.iter().skip(1).map(letters).collect::<String>()
         );
@@ -865,6 +868,12 @@ impl App {
         else {
             return;
         };
+        if key.id == KeyId::SEARCH && ask != Ask::Focus {
+            // It has no menu, and passes the keyboard on by itself.
+            return if ask == Ask::Invoke {
+                self.toggle_launcher()
+            };
+        }
         let back = self.menu_back();
         match ask {
             Ask::Invoke => {
@@ -897,6 +906,7 @@ impl App {
         let ids = self.key_ids();
         let active =
             ids.iter().position(|id| self.apps.position(*id).is_some_and(|i| self.apps.light(i) == Light::Active));
+        window::keep_others_back(false);
         self.enter(back, active);
         (self.popup, self.launcher) = (popup, launcher);
         self.close_popup(false);
@@ -955,6 +965,9 @@ impl App {
         let Some(what) = self.focus.press(&ids, p) else { return self.show_focus() };
         let key = |id| self.view.as_ref()?.keys.iter().find(|k| k.id == id).cloned();
         match what {
+            // Passes the keyboard on by itself, without giving it back in between.
+            Do::Click(KeyId::SEARCH) | Do::NewWindow(KeyId::SEARCH) => self.toggle_launcher(),
+            Do::Menu(KeyId::SEARCH) => {} // it has none
             Do::Leave => self.leave(true),
             Do::Click(id) | Do::NewWindow(id) => {
                 let Some(key) = key(id) else { return };
@@ -1228,10 +1241,14 @@ impl App {
         // A press on the bar closes an open menu, like a press anywhere else. The bar never takes the focus, so the
         // menu does not notice by itself.
         if matches!(kind, Mouse::Down | Mouse::MenuDown) {
-            self.launcher_just_closed = self.launcher.is_some();
-            self.close_launcher(true);
             let on = self.view.as_ref().and_then(|v| Some(v.keys.get(v.layout.key_at(x, y)?)?.id));
             // The second half of the double click that opened it leaves it open.
+            let again =
+                on == Some(KeyId::SEARCH) && self.launcher.as_ref().is_some_and(|l| l.opened.elapsed() < DOUBLE_CLICK);
+            self.launcher_just_closed = self.launcher.is_some();
+            if !again {
+                self.close_launcher(true);
+            }
             let again = self.popup.as_ref().is_some_and(|p| {
                 Some(p.of.id) == on && p.list == (kind == Mouse::Down) && p.opened.elapsed() < DOUBLE_CLICK
             });
@@ -1425,7 +1442,7 @@ impl App {
     fn show_row(&mut self) -> Result<()> {
         let Some(v) = &self.view else { return Ok(()) };
         // More apps than fit are left out, so compare only what is shown.
-        let shown = v.keys.len() - 1;
+        let shown = v.keys.len().saturating_sub(1);
         let same =
             self.apps.keys().take(shown).eq(v.keys.iter().skip(1)) && (v.full || self.apps.keys().count() == shown);
         if !same {
@@ -1488,7 +1505,7 @@ impl App {
             Ok(())
         });
         if !missing.is_empty() {
-            icons::load(missing, self.icons_px, self.icon_cache.clone(), Sender::new(self.bar));
+            icons::load(missing, self.icons_px, self.icon_cache.clone(), icons::Again::Always, Sender::new(self.bar));
         }
         Ok(())
     }

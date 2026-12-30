@@ -305,7 +305,12 @@ impl IRawElementProviderSimple_Impl for Part_Impl {
         let (item, kind) = (self.item()?, look(&self.shown).kind);
         match id {
             UIA_InvokePatternId if !item.note => self.to_interface::<IInvokeProvider>().cast(),
-            UIA_ExpandCollapsePatternId if kind == Kind::Bar => self.to_interface::<IExpandCollapseProvider>().cast(),
+            // The search key has no menu.
+            UIA_ExpandCollapsePatternId
+                if kind == Kind::Bar && item.id != crate::model::apps::KeyId::SEARCH.number() =>
+            {
+                self.to_interface::<IExpandCollapseProvider>().cast()
+            }
             _ => none(),
         }
     }

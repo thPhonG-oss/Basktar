@@ -217,8 +217,13 @@ impl LauncherLayout {
         self.cells.iter().position(|c| c.contains(x, y))
     }
 
+    /// The size of an icon, also while no app is found.
+    pub fn icon_px(&self) -> i32 {
+        (CELL_ICON * self.scale).round() as i32
+    }
+
     pub fn icon(&self, cell: usize) -> RectI {
-        let (c, size) = (self.cells[cell], (CELL_ICON * self.scale).round() as i32);
+        let (c, size) = (self.cells[cell], self.icon_px());
         RectI { x: c.x + (c.w - size) / 2, y: c.y + (CELL_TOP * self.scale).round() as i32, w: size, h: size }
     }
 }

@@ -25,6 +25,8 @@ use ::windows::{Win32::Foundation::HWND, core::Result};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -41,6 +43,11 @@ pub struct Launcher {
     icons: HashMap<String, Option<Vec<u8>>>,
     /// IDs whose icon is here or on its way, so that quick typing asks for each only once.
     asked: HashSet<String>,
+    /// Where the mouse was last seen. It only chooses once it has moved.
+    mouse: Option<(i32, i32)>,
+    /// The app under the button that is held.
+    pressed: Option<usize>,
+    pub opened: Instant,
     /// What had the keyboard before.
     pub back: Option<WindowId>,
 }
@@ -52,12 +59,21 @@ pub struct LauncherParts {
     typing: Option<Typing>,
     access: Option<Access>,
     search: Option<Search>,
+    /// The worker that asks for the installed apps.
+    loading: Option<JoinHandle<()>>,
     /// IDs of the last used apps. None until read from disk.
     recent: Option<Vec<String>>,
 }
 
+/// For screen readers: the same for an app wherever it stands in the list.
+fn number(id: &str) -> i32 {
+    let mut h = DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish() as i32
+}
+
 /// As `icons` and `launch` know an app by its ID.
-fn path_of(id: &str) -> String {
+pub fn path_of(id: &str) -> String {
     format!(r"shell:AppsFolder\{id}")
 }
 
@@ -76,8 +92,20 @@ impl App {
         self.focus.leave();
         self.show_focus();
         if let Err(e) = self.open_launcher(back) {
-            tracing::error!("the launcher did not open: {e}");
-            self.close_launcher(true);
+            if self.launcher.is_some() {
+                self.close_launcher(true);
+            } else {
+                window::keep_others_back(false);
+                windows::give_back(back);
+                if let Some(w) = self.launcher_parts.window {
+                    window::hide(w);
+                }
+            }
+            self.popup = popup;
+            if let Err(e) = self.start_over(e) {
+                tracing::error!("the bar was not drawn again: {e}");
+            }
+            return;
         }
         self.popup = popup;
         self.close_popup(false);
@@ -97,33 +125,54 @@ impl App {
                 .inspect_err(|e| tracing::error!("screen readers cannot read the launcher: {e}"))
                 .ok();
         }
+        // The keyboard before anything else: letters may follow at once, and must not reach the window from before.
+        // Once one has, Windows no longer lets us have it. Then it is better not to open than to open deaf.
+        if !window::take_keyboard(window) {
+            tracing::info!("the launcher did not get the keyboard");
+            return Ok(());
+        }
+        // An app that was started a moment ago would otherwise take it away in the middle of a word.
+        window::keep_others_back(true);
         if let Some(t) = &self.launcher_parts.typing {
             t.clear();
+            t.take_focus();
         }
         // Shows what is known, and learns meanwhile what has been installed since.
-        installed::load(self.data_dir.join("apps.tsv"), Sender::new(self.bar));
+        if self.launcher_parts.loading.as_ref().is_none_or(JoinHandle::is_finished) {
+            self.launcher_parts.loading = installed::load(self.data_dir.join("apps.tsv"), Sender::new(self.bar));
+        }
 
         let found = self.find("");
         let layout = LauncherLayout::new(&v.layout, v.monitor.width(), found.len());
+        let (place, region) = self.launcher_place(&layout);
+        window::put(window, place, &region)?;
+        window::show(window);
         let canvas = Canvas::new(&self.gfx, window)?;
         let bar = RectI { x: v.layout.body.x - layout.x, y: v.layout.body.y - layout.y, ..v.layout.body };
         let scene = LauncherScene::new(&self.gfx, &canvas, &layout, &bar, v.style.animate, true)?;
         let (text, icons, asked) = (Text::default(), HashMap::new(), HashSet::new());
-        self.launcher = Some(Launcher { layout, scene, canvas, text, found, over: 0, icons, asked, back });
+        self.launcher = Some(Launcher {
+            layout,
+            scene,
+            canvas,
+            text,
+            found,
+            over: 0,
+            icons,
+            asked,
+            mouse: None,
+            pressed: None,
+            opened: Instant::now(),
+            back,
+        });
         self.show_found();
         self.show_typed();
-        let (place, region) = self.launcher_place();
-        popup::open(window, place, &region)?;
-        if let Some(t) = &self.launcher_parts.typing {
-            t.take_focus();
-        }
         Ok(())
     }
 
     /// Where it goes on the screen, and its shape: all but the inside of the bar.
-    fn launcher_place(&self) -> (RectI, Vec<RectI>) {
-        let (Some(l), Some(v)) = (&self.launcher, &self.view) else { return Default::default() };
-        let l = &l.layout;
+    fn launcher_place(&self, l: &LauncherLayout) -> (RectI, Vec<RectI>) {
+        let Some(v) = &self.view else { return Default::default() };
         let (x, y) = window::origin(self.bar);
         let region = raster::region_around(&raster::launcher(l), &raster::bar(&v.layout), (-l.x, -l.y));
         (RectI { x: x + l.x, y: y + l.y, w: l.w, h: l.h }, region)
@@ -132,6 +181,7 @@ impl App {
     /// `give_back` returns the keyboard to where it was. Not when another window has just taken it.
     pub(super) fn close_launcher(&mut self, give_back: bool) {
         let Some(l) = self.launcher.take() else { return };
+        window::keep_others_back(false);
         if give_back {
             windows::give_back(l.back);
         }
@@ -159,7 +209,8 @@ impl App {
         }
         self.show_found();
         self.show_typed();
-        let (place, region) = self.launcher_place();
+        let Some(l) = &self.launcher else { return };
+        let (place, region) = self.launcher_place(&l.layout);
         if let Err(e) = window::put(window, place, &region) {
             tracing::error!("the launcher could not be moved: {e}");
         }
@@ -171,17 +222,23 @@ impl App {
 
     pub(super) fn installed(&mut self, apps: Vec<Entry>) {
         let recent = self.recent().clone();
+        let chosen = self.chosen().map(|a| a.id.clone());
         self.launcher_parts.search = Some(Search::new(apps, recent));
         // The places in the list have changed, so look again, but stay on the chosen app if it is still there.
         if let Some(l) = &self.launcher {
             let text = l.text.text.clone();
             let found = self.find(&text);
-            if let Some(l) = &mut self.launcher {
+            if let (Some(l), Some(s)) = (&mut self.launcher, &self.launcher_parts.search) {
+                l.over = search::follow(s.entries(), &found, chosen.as_deref());
                 l.found = found;
-                l.over = l.over.min(l.found.len().saturating_sub(1));
             }
             self.show_found();
         }
+    }
+
+    fn chosen(&self) -> Option<&Entry> {
+        let (l, s) = (self.launcher.as_ref()?, self.launcher_parts.search.as_ref()?);
+        l.found.get(l.over).map(|i| &s.entries()[*i])
     }
 
     fn recent(&mut self) -> &mut Vec<String> {
@@ -193,8 +250,12 @@ impl App {
 
     /// The text or its caret may have changed.
     pub(super) fn typed(&mut self) {
-        let Some(now) = self.launcher_parts.typing.as_ref().map(Typing::state) else { return };
-        let Some(l) = self.launcher.as_mut().filter(|l| l.text != now) else { return };
+        let Some(mut now) = self.launcher_parts.typing.as_ref().map(Typing::state) else { return };
+        let Some(l) = &mut self.launcher else { return };
+        now.caret = search::caret((l.text.from, l.text.to, l.text.caret), (now.from, now.to));
+        if now == l.text {
+            return;
+        }
         let other_text = l.text.text != now.text;
         l.text = now;
         if other_text {
@@ -229,7 +290,13 @@ impl App {
         let missing: Vec<String> =
             apps.iter().filter(|a| l.asked.insert(a.id.clone())).map(|a| path_of(&a.id)).collect();
         if !missing.is_empty() {
-            icons::load(missing, l.layout.icon(0).w, self.icon_cache.clone(), Sender::new(self.bar));
+            icons::load(
+                missing,
+                l.layout.icon_px(),
+                self.icon_cache.clone(),
+                icons::Again::Weekly,
+                Sender::new(self.bar),
+            );
         }
         self.tell_launcher();
     }
@@ -238,12 +305,18 @@ impl App {
     pub(super) fn launcher_icon(&mut self, path: &str, px: i32, icon: Option<Vec<u8>>) {
         let (Some(l), Some(s)) = (&mut self.launcher, &self.launcher_parts.search) else { return };
         let Some(id) = path.strip_prefix(&path_of("")) else { return };
-        if l.layout.cells.is_empty() || l.layout.icon(0).w != px {
+        if l.layout.icon_px() != px {
             return;
         }
-        let new = l.icons.get(id).is_none_or(|old| *old != icon);
+        let old = l.icons.get(id);
+        if old.is_some_and(|old| *old == icon || icon.is_none()) {
+            return; // nothing new, or nothing better than what the cache held
+        }
+        if old.is_some() {
+            l.icons.insert(id.to_owned(), icon);
+            return self.show_found(); // it stands on the old one
+        }
         if let Some(cell) = l.found.iter().position(|i| s.entries()[*i].id == id)
-            && new
             && let Err(e) =
                 l.scene.add_icon(&self.gfx, &l.layout, cell, icon.as_deref(), &s.entries()[l.found[cell]].name)
         {
@@ -261,9 +334,9 @@ impl App {
         let (x, y) = (x + l.layout.x, y + l.layout.y);
         let item = |(i, c): (&usize, &RectI)| {
             let name = s.entries()[*i].name.clone();
-            Item { id: *i as i32, name, at: RectI { x: c.x + x, y: c.y + y, ..*c }, note: false }
+            Item { id: number(&s.entries()[*i].id), name, at: RectI { x: c.x + x, y: c.y + y, ..*c }, note: false }
         };
-        let over = l.found.get(l.over).map(|i| *i as i32);
+        let over = self.chosen().map(|a| number(&a.id));
         a.show(l.found.iter().zip(&l.layout.cells).map(item).collect(), over);
     }
 
@@ -299,15 +372,19 @@ impl App {
     }
 
     pub(super) fn launcher_input(&mut self, input: popup::Input) {
-        let Some(l) = &self.launcher else { return };
+        let Some(l) = &mut self.launcher else { return };
         match input {
             popup::Input::Move(x, y) => {
-                if let Some(cell) = l.layout.cell_at(x, y) {
+                // Windows also reports a mouse that rests where the launcher appears.
+                let moved = l.mouse.replace((x, y)).is_some_and(|old| old != (x, y));
+                if let Some(cell) = l.layout.cell_at(x, y).filter(|_| moved) {
                     self.choose_result(cell);
                 }
             }
+            popup::Input::Down(x, y) => l.pressed = l.layout.cell_at(x, y),
             popup::Input::Up(x, y) => {
-                if let Some(cell) = l.layout.cell_at(x, y) {
+                let pressed = l.pressed.take();
+                if let Some(cell) = l.layout.cell_at(x, y).filter(|c| Some(*c) == pressed) {
                     self.choose_result(cell);
                     self.open_result();
                 }
@@ -319,9 +396,8 @@ impl App {
     }
 
     pub(super) fn launcher_asked(&mut self, id: i32, ask: Ask) {
-        let Some(cell) = self.launcher.as_ref().and_then(|l| l.found.iter().position(|i| *i as i32 == id)) else {
-            return;
-        };
+        let (Some(l), Some(s)) = (&self.launcher, &self.launcher_parts.search) else { return };
+        let Some(cell) = l.found.iter().position(|i| number(&s.entries()[*i].id) == id) else { return };
         self.choose_result(cell);
         if ask == Ask::Invoke {
             self.open_result();
@@ -330,8 +406,7 @@ impl App {
 
     /// Opens the chosen app, or brings it forward if it runs already.
     fn open_result(&mut self) {
-        let (Some(l), Some(s)) = (&self.launcher, &self.launcher_parts.search) else { return };
-        let Some(app) = l.found.get(l.over).map(|i| s.entries()[*i].clone()) else { return };
+        let Some(app) = self.chosen().cloned() else { return };
         search::remember(self.recent(), &app.id);
         let recent = self.recent().clone();
         if let Err(e) = fs::write(self.data_dir.join("recent.txt"), recent.join("\n")) {

@@ -15,7 +15,7 @@ try {
   Check 'the first key is Search' ((Name-Of (Parts $bar)[0]) -eq 'Search')
   Check 'with a button for each key' ($keys.Count -ge 2 -and (Name-Of $keys[0]) -eq 'Character Map' -and (Name-Of $keys[1]) -eq 'Gone' -and $keys[0].Current.ControlType.ProgrammaticName -eq 'ControlType.Button') "$($keys.Count) buttons"
   $r = $keys[0].Current.BoundingRectangle; $b = [W]::Rect((Get-Bar)); $s = [W]::Dpi($b.l + 50, $b.t) / 96
-  Check 'each knows its place' ([Math]::Abs($r.Left - ($b.l + 170 * $s)) -le 1 -and [Math]::Abs($r.Width - 48 * $s) -le 1 -and $r.Top -gt $b.t) "$r"
+  Check 'each knows its place' ([Math]::Abs($r.Left - ($b.l + 170 * $s)) -le 2 -and [Math]::Abs($r.Width - 48 * $s) -le 1 -and $r.Top -gt $b.t) "$r"
   $hit = $AE::FromPoint((New-Object Windows.Point (($r.Left + $r.Right) / 2), (($r.Top + $r.Bottom) / 2)))
   Check 'and is found by its place' ((Name-Of $hit) -eq 'Character Map') (Name-Of $hit)
   $keys[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()

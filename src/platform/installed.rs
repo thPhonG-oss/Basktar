@@ -1,14 +1,14 @@
 //! The apps that Windows shows in Start.
 use crate::{app::Event, model::search::Entry, platform::window::Sender};
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf, thread::JoinHandle};
 use windows::{
     Win32::{Storage::EnhancedStorage::*, System::Com::*, UI::Shell::*},
     core::*,
 };
 
 /// Sends the installed apps as `Event::Installed`: at once as they were last time, and again if that has changed.
-/// Asking Windows takes over half a second.
-pub fn load(file: PathBuf, to: Sender) {
+/// Asking Windows takes over half a second. Returns the worker, so that a second one need not start meanwhile.
+pub fn load(file: PathBuf, to: Sender) -> Option<JoinHandle<()>> {
     let work = move || {
         let old = fs::read_to_string(&file).map(|t| parse(&t)).unwrap_or_default();
         if !old.is_empty() {
@@ -31,9 +31,8 @@ pub fn load(file: PathBuf, to: Sender) {
             unsafe { CoUninitialize() };
         }
     };
-    if let Err(e) = std::thread::Builder::new().name("installed".into()).spawn(work) {
-        tracing::error!("no list of installed apps: {e}");
-    }
+    let started = std::thread::Builder::new().name("installed".into()).spawn(work);
+    started.inspect_err(|e| tracing::error!("no list of installed apps: {e}")).ok()
 }
 
 /// One app per line, with tabs between: its ID, its name, and its program file or nothing.
@@ -92,8 +91,8 @@ fn ask() -> Result<Vec<Entry>> {
         let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
         loop {
             let (mut items, mut n) = ([const { None }; 32], 0);
-            // Reports "fewer than asked" at the end, which is not an error.
-            let _ = all.Next(&mut items, Some(&mut n));
+            // Fewer than asked for at the end is not an error. A real one must not pass for a short list.
+            all.Next(&mut items, Some(&mut n))?;
             if n == 0 {
                 break;
             }
