@@ -1,11 +1,13 @@
 //! Owns everything and routes events. Runs only on the UI thread.
+mod launcher;
+
 use crate::{
     config::{self, Config},
     home::Home,
     model::{
         apps::{self, Action, Apps, Change, Key, KeyId, Light, Window, WindowId},
         focus::{Do, Focus, Press},
-        menu::{Command, Menu},
+        menu::{Command, Glyph, Menu},
         pointer::{Input, Look, Pointer},
         search::Entry,
     },
@@ -40,6 +42,7 @@ use ::windows::{
     },
     core::Result,
 };
+use launcher::{Launcher, LauncherParts};
 use std::{
     collections::{HashMap, HashSet},
     ops::ControlFlow,
@@ -58,6 +61,10 @@ pub enum Event {
     },
     /// Alt + B.
     Hotkey,
+    /// Alt + Space.
+    LauncherHotkey,
+    /// What the person did in the launcher, other than typing.
+    Launcher(popup::Input),
     /// The installed apps.
     Installed(Vec<Entry>),
     /// The text in the launcher may have changed. It is not carried along, so that it cannot end up in the log.
@@ -212,7 +219,10 @@ impl Popup {
 
 /// An app that was clicked and has not shown a window yet.
 struct Launching {
-    key: KeyId,
+    /// The key it was clicked on, or none if it is not on the bar.
+    key: Option<KeyId>,
+    /// What the launcher knows it by, in lower case.
+    ids: Vec<String>,
     until: Instant,
     /// What was in front at the click. If something else is by now, the person has moved on.
     front: Option<WindowId>,
@@ -223,6 +233,11 @@ struct Launching {
 struct Style {
     palette: Palette,
     animate: bool,
+}
+
+/// For the log: the search key comes first, and the apps count from 0.
+fn key_label(key: usize) -> String {
+    key.checked_sub(1).map_or("search".into(), |app| app.to_string())
 }
 
 pub struct App {
@@ -253,6 +268,10 @@ pub struct App {
     _battery: Option<BatteryNotice>,
     /// The window that covers the whole monitor. The bar stays out of its way.
     full_screen: Option<HWND>,
+    launcher: Option<Launcher>,
+    launcher_parts: LauncherParts,
+    /// For what Frame keeps between runs.
+    data_dir: PathBuf,
     pointer: Pointer,
     /// Where the keyboard is, while the bar has it.
     focus: Focus,
@@ -271,6 +290,7 @@ pub struct App {
     popup_window: Option<HWND>,
     /// The menu that this press of a mouse button closed. Its release must not open it again.
     just_closed: Option<(KeyId, bool)>,
+    launcher_just_closed: bool,
     /// What apps call themselves, by path.
     names: HashMap<String, String>,
     config_dir: PathBuf,
@@ -304,6 +324,9 @@ impl App {
                 .inspect_err(|e| tracing::error!("the battery level will not be updated: {e}"))
                 .ok(),
             full_screen: None,
+            launcher: None,
+            launcher_parts: LauncherParts::default(),
+            data_dir: home.data.clone(),
             pointer: Pointer::default(),
             focus: Focus::default(),
             focus_back: None,
@@ -317,6 +340,7 @@ impl App {
             hung: vec![],
             popup_window: None,
             just_closed: None,
+            launcher_just_closed: false,
             names: HashMap::new(),
             config_dir: home.config.clone(),
             icon_cache: home.data.join("icons"),
@@ -328,6 +352,11 @@ impl App {
         app.look_around(&[]);
         if let Err(e) = window::take_hotkey(bar) {
             tracing::warn!("Alt + B belongs to another program: {e}");
+        }
+        if app.config.alt_space == Some(true)
+            && let Err(e) = window::take_launcher_hotkey(bar)
+        {
+            tracing::warn!("Alt + Space belongs to another program: {e}");
         }
         app.rebuild()?;
         window::wait_for_frame();
@@ -341,7 +370,12 @@ impl App {
             Event::Quit => return ControlFlow::Break(Ok(())),
             Event::Popup(input) => self.popup_input(input),
             Event::Hotkey => self.hotkey(),
-            Event::Installed(_) | Event::Typed | Event::LauncherKey(_) => {}
+            Event::LauncherHotkey => self.toggle_launcher(),
+            Event::Launcher(input) => self.launcher_input(input),
+            Event::Installed(apps) => self.installed(apps),
+            Event::Typed => self.typed(),
+            Event::LauncherKey(key) => self.launcher_key(key),
+            Event::Reader { kind: Kind::Results, id, ask } => self.launcher_asked(id, ask),
             Event::Reader { kind: Kind::Bar, id, ask } => self.reader_asks(id, ask),
             Event::Reader { kind: Kind::Menu, id, ask } => {
                 let Some(p) = &mut self.popup else { return ControlFlow::Continue(()) };
@@ -359,6 +393,7 @@ impl App {
             }
             Event::DisplayChanged => {
                 self.leave(true);
+                self.close_launcher(true);
                 self.close_popup(true);
                 self.hide_name();
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
@@ -437,7 +472,8 @@ impl App {
                 self.icons.insert(path.clone(), result.ok());
                 self.dress(Some(&path));
             }
-            Event::Icon { .. } => {} // of a size that is no longer shown
+            // Of the launcher's size, or of one that is no longer shown.
+            Event::Icon { path, px, result } => self.launcher_icon(&path, px, result.ok()),
             Event::Timer(id) => tracing::warn!("unknown timer {id}"),
         }
         ControlFlow::Continue(())
@@ -510,6 +546,7 @@ impl App {
         self.full_screen =
             self.view.as_ref().and_then(|v| appbar::full_screen_on(&v.monitor.rect, front, self.full_screen));
         if self.full_screen.is_some() {
+            self.close_launcher(false);
             self.leave(false);
             self.close_popup(false);
             self.hide_name();
@@ -559,6 +596,9 @@ impl App {
                 if self.popup.as_ref().is_some_and(|p| p.back != Some(id)) {
                     self.close_popup(false);
                 }
+                if self.launcher.as_ref().is_some_and(|l| l.back != Some(id)) {
+                    self.close_launcher(false);
+                }
                 let front = windows::main_of(id);
                 // Looked at again, because some apps name themselves only after they show.
                 let changed = windows::describe(front).is_some_and(|w| self.opened(w));
@@ -595,7 +635,10 @@ impl App {
         if self.failed.remove(&key.pin.path) {
             self.dim();
         }
-        let waiting = self.launching.iter().position(|l| !known && l.key == key.id);
+        let waiting = self.launching.iter().position(|l| {
+            let same = l.key == Some(key.id) || l.ids.iter().any(|id| self.apps.find(id) == Some(key.id));
+            !known && same
+        });
         if let Some(i) = waiting {
             let l = self.launching.remove(i);
             // Windows leaves an app behind if the mouse was clicked again since, as in a double click.
@@ -608,9 +651,9 @@ impl App {
     }
 
     fn launch(&mut self, key: &Key) {
-        self.launching.retain(|l| l.key != key.id);
+        self.launching.retain(|l| l.key != Some(key.id));
         let until = Instant::now() + Duration::from_millis(LAUNCH_MS.into());
-        self.launching.push(Launching { key: key.id, until, front: self.front() });
+        self.launching.push(Launching { key: Some(key.id), ids: vec![], until, front: self.front() });
         self.show_lights();
         self.wait_for_launches();
         launch::start(key.pin.path.clone(), Sender::new(self.bar));
@@ -641,7 +684,10 @@ impl App {
 
     fn forget_launch(&mut self, path: &str) {
         let of_path: Vec<KeyId> = self.apps.keys().filter(|k| k.pin.path == path).map(|k| k.id).collect();
-        self.launching.retain(|l| !of_path.contains(&l.key));
+        self.launching.retain(|l| {
+            let same = l.ids.iter().any(|id| path.to_lowercase().ends_with(id.as_str()));
+            !same && l.key.is_none_or(|k| !of_path.contains(&k))
+        });
     }
 
     /// Dims the keys that would do nothing: the app is missing or did not start, and is not running either.
@@ -662,11 +708,13 @@ impl App {
         // The row may be about to change. Then the lights belong to other keys, and are set with the new row.
         let Some(v) = self.view.as_mut().filter(|_| !self.row_due) else { return };
         let light = |k: &Key| match self.apps.position(k.id).map_or(Light::Off, |i| self.apps.light(i)) {
-            Light::Off if self.launching.iter().any(|l| l.key == k.id) => Light::Running,
+            Light::Off if self.launching.iter().any(|l| l.key == Some(k.id)) => Light::Running,
             other => other,
         };
         let lights: Vec<Light> = v.keys.iter().map(light).collect();
-        let active = lights.iter().position(|l| *l == Light::Active);
+        let open = self.launcher.is_some().then(|| v.keys.iter().position(|k| k.id == KeyId::SEARCH)).flatten();
+        // While the launcher is open, that is where the person is.
+        let active = open.or_else(|| lights.iter().position(|l| *l == Light::Active));
         let letters = |l: &Light| match l {
             Light::Off => 'o',
             Light::Running => 'r',
@@ -675,9 +723,9 @@ impl App {
         };
         tracing::debug!(
             "row {} {} {}",
-            lights.len(),
-            active.map_or("-".into(), |a| a.to_string()),
-            lights.iter().map(letters).collect::<String>()
+            lights.len() - 1,
+            active.map_or("-".into(), key_label),
+            lights.iter().skip(1).map(letters).collect::<String>()
         );
         let done = lights
             .iter()
@@ -715,7 +763,11 @@ impl App {
     }
 
     fn show_name(&mut self) {
-        let Some((v, key)) = self.view.as_ref().zip(self.tip.over).filter(|_| self.popup.is_none()) else { return };
+        let Some((v, key)) =
+            self.view.as_ref().zip(self.tip.over).filter(|_| self.popup.is_none() && self.launcher.is_none())
+        else {
+            return;
+        };
         let (Some(k), Some(place)) = (v.keys.get(key), v.layout.keys.get(key)) else { return };
         let (name, layout, animate) = (self.name_of(k), &v.layout, v.style.animate && self.tip.on.is_none());
         let shown = (|| {
@@ -749,6 +801,9 @@ impl App {
         let front = windows::front();
         match &self.popup {
             Some(p) if front.map(|f| f.0) == self.popup_window.map(|w| w.0 as isize) => p.back.map(windows::main_of),
+            _ if self.launcher.is_some() && front.map(|f| f.0) == self.launcher_parts.window.map(|w| w.0 as isize) => {
+                self.launcher.as_ref().and_then(|l| l.back).map(windows::main_of)
+            }
             _ if front.map(|f| f.0) == Some(self.bar.0 as isize) => self.focus_back.map(windows::main_of),
             _ => front.map(windows::main_of),
         }
@@ -837,14 +892,15 @@ impl App {
             return self.leave(true);
         }
         let back = self.menu_back();
-        // The bar takes the keyboard before the menu hides: Windows lets us pass it on only while we have it.
-        let popup = self.popup.take();
+        // The bar takes the keyboard before the others hide: Windows lets us pass it on only while we have it.
+        let (popup, launcher) = (self.popup.take(), self.launcher.take());
         let ids = self.key_ids();
         let active =
             ids.iter().position(|id| self.apps.position(*id).is_some_and(|i| self.apps.light(i) == Light::Active));
         self.enter(back, active);
-        self.popup = popup;
+        (self.popup, self.launcher) = (popup, launcher);
         self.close_popup(false);
+        self.close_launcher(false);
     }
 
     /// Gives the bar the keyboard, on this key.
@@ -875,7 +931,7 @@ impl App {
 
     fn show_focus(&mut self) {
         let at = self.focus.at();
-        tracing::debug!("keyboard on {}", at.map_or("-".into(), |a| a.to_string()));
+        tracing::debug!("keyboard on {}", at.map_or("-".into(), key_label));
         self.draw(|s, _| s.set_focus(at));
         self.tell_bar();
         // The name helps here as much as with the mouse, and there is nothing to wait for.
@@ -917,6 +973,9 @@ impl App {
     /// Opens the menu of a key, or the list of its windows.
     /// `back` is the window that had the keyboard before, and `by_keys` whether the keyboard opened it.
     fn open_popup(&mut self, of: Key, list: bool, back: Option<WindowId>, by_keys: bool) {
+        if of.id == KeyId::SEARCH {
+            return; // it has none
+        }
         self.close_popup(false);
         self.hide_name();
         let windows = self.apps.windows_of(of.id);
@@ -958,7 +1017,7 @@ impl App {
         };
         let window = match self.popup_window {
             Some(w) => w,
-            None => popup::create(window::instance()?, self.bar)?,
+            None => popup::create(window::instance()?, self.bar, popup::Which::Menu)?,
         };
         self.popup_window = Some(window);
         let layout = PopupLayout::new(&v.layout, at, &menu, if list { tokens::LIST_W } else { tokens::MENU_W });
@@ -1169,6 +1228,8 @@ impl App {
         // A press on the bar closes an open menu, like a press anywhere else. The bar never takes the focus, so the
         // menu does not notice by itself.
         if matches!(kind, Mouse::Down | Mouse::MenuDown) {
+            self.launcher_just_closed = self.launcher.is_some();
+            self.close_launcher(true);
             let on = self.view.as_ref().and_then(|v| Some(v.keys.get(v.layout.key_at(x, y)?)?.id));
             // The second half of the double click that opened it leaves it open.
             let again = self.popup.as_ref().is_some_and(|p| {
@@ -1218,6 +1279,7 @@ impl App {
     fn menu_back(&self) -> Option<WindowId> {
         match &self.popup {
             Some(p) => p.back,
+            None if self.launcher.is_some() => self.launcher.as_ref().and_then(|l| l.back),
             None if self.focus.at().is_some() => self.focus_back,
             None => windows::front_of_others(),
         }
@@ -1225,6 +1287,13 @@ impl App {
 
     /// Does what a click on a key means now. `extra` asks for another window of the app.
     fn click(&mut self, key: Key, extra: bool, by_keys: bool) {
+        if key.id == KeyId::SEARCH {
+            // The press that closed it must not open it again.
+            if !std::mem::take(&mut self.launcher_just_closed) || by_keys {
+                self.toggle_launcher();
+            }
+            return;
+        }
         // That depends on what is open and in front, so make sure of both.
         let dead: Vec<WindowId> = self.apps.windows().filter(|w| !windows::exists(*w)).collect();
         for w in dead {
@@ -1275,16 +1344,20 @@ impl App {
         let Some(v) = &mut self.view else { return };
         for (key, k) in v.keys.iter().enumerate().filter(|(_, k)| only.is_none_or(|o| o == k.pin.path)) {
             let pin = &k.pin;
-            let done = match self.icons.get(&pin.path) {
-                Some(Some(bits)) => v.scene.set_icon(&self.gfx, key, bits.clone()),
-                Some(None) => v.scene.set_missing(&self.gfx, key, &pin.name),
-                None => Ok(()),
+            let done = if k.id == KeyId::SEARCH {
+                v.scene.set_glyph(&self.gfx, key, Glyph::Search)
+            } else {
+                match self.icons.get(&pin.path) {
+                    Some(Some(bits)) => v.scene.set_icon(&self.gfx, key, bits.clone()),
+                    Some(None) => v.scene.set_missing(&self.gfx, key, &pin.name),
+                    None => Ok(()),
+                }
             };
             if let Err(e) = done {
                 tracing::error!("icon {key} not shown: {e}");
             }
         }
-        if !self.icons_ready && v.keys.iter().all(|k| self.icons.contains_key(&k.pin.path)) {
+        if !self.icons_ready && v.keys.iter().skip(1).all(|k| self.icons.contains_key(&k.pin.path)) {
             self.icons_ready = true;
             tracing::info!("icons_ms={}", status::age_ms());
         }
@@ -1308,6 +1381,7 @@ impl App {
     /// The drawing device may be lost. Makes a new one and draws once more; if that fails too, the caller gives up.
     fn start_over(&mut self, e: ::windows::core::Error) -> Result<()> {
         tracing::error!("drawing failed, starting over: {e}");
+        self.close_launcher(true);
         self.close_popup(true);
         self.hide_name();
         self.tip.canvas = None;
@@ -1351,8 +1425,9 @@ impl App {
     fn show_row(&mut self) -> Result<()> {
         let Some(v) = &self.view else { return Ok(()) };
         // More apps than fit are left out, so compare only what is shown.
-        let same = self.apps.keys().take(v.keys.len()).eq(v.keys.iter())
-            && (v.full || self.apps.keys().count() == v.keys.len());
+        let shown = v.keys.len() - 1;
+        let same =
+            self.apps.keys().take(shown).eq(v.keys.iter().skip(1)) && (v.full || self.apps.keys().count() == shown);
         if !same {
             let monitor = v.monitor.clone();
             self.hide_name();
@@ -1366,6 +1441,7 @@ impl App {
                 Some(_) => self.close_menu(),
                 None => {}
             }
+            self.move_launcher();
             self.keep_focus();
         }
         self.show_lights();
@@ -1376,7 +1452,8 @@ impl App {
     fn compose(&mut self, monitor: Monitor) -> Result<()> {
         let scale = monitor.scale();
         let metrics = tokens::metrics(self.config.size, monitor.height() as f32 / scale);
-        let mut keys: Vec<Key> = self.apps.keys().cloned().collect();
+        let mut keys: Vec<Key> = vec![Self::search_key()];
+        keys.extend(self.apps.keys().cloned());
         let layout = Layout::new(monitor.width(), scale, metrics, keys.len());
         let left_out = keys.len() - layout.keys.len();
         if left_out > 0 {
@@ -1389,7 +1466,7 @@ impl App {
             self.icons_px = layout.icon;
         }
         let missing: Vec<String> =
-            keys.iter().map(|k| k.pin.path.clone()).filter(|p| self.icons_asked.insert(p.clone())).collect();
+            keys.iter().skip(1).map(|k| k.pin.path.clone()).filter(|p| self.icons_asked.insert(p.clone())).collect();
 
         let shape = raster::bar(&layout);
         let style = self.style();

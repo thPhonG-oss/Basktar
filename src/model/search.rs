@@ -12,6 +12,15 @@ pub struct Entry {
     /// Its application ID, as in `shell:AppsFolder\`.
     pub id: String,
     pub name: String,
+    /// Its program file, unless it is started with arguments: other apps may then run in the same program.
+    pub target: Option<String>,
+}
+
+impl Entry {
+    /// What its windows may be known by, surest first.
+    pub fn identities(&self) -> impl Iterator<Item = &String> {
+        [Some(&self.id), self.target.as_ref()].into_iter().flatten()
+    }
 }
 
 /// Letters with accents, by the letter they are typed as without.
@@ -152,7 +161,7 @@ mod tests {
     ];
 
     fn search(recent: &[&str]) -> Search {
-        let entries = APPS.iter().map(|n| Entry { id: format!("id {n}"), name: n.to_string() }).collect();
+        let entries = APPS.iter().map(|n| Entry { id: format!("id {n}"), name: n.to_string(), target: None }).collect();
         Search::new(entries, recent.iter().map(|n| format!("ID {n}")).collect())
     }
 
@@ -208,7 +217,7 @@ mod tests {
 
     #[test]
     fn at_most_twelve() {
-        let many = (0..50).map(|i| Entry { id: i.to_string(), name: format!("App {i}") }).collect();
+        let many = (0..50).map(|i| Entry { id: i.to_string(), name: format!("App {i}"), target: None }).collect();
         assert_eq!(Search::new(many, vec![]).find("app").len(), 12);
     }
 

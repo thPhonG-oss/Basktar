@@ -6,7 +6,7 @@ function Pump([int]$Ms) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.
 $mouse = New-Object W+P; [void][W]::GetCursorPos([ref]$mouse)
 function Popup { [W]::FindWindowW('FramePopup', [NullString]::Value) }
 function Lights { $l = (Get-Log) -match 'row (\d+) (\S+) (\S+)' | Select-Object -Last 1; $l -replace '.*row \d+ \S+ (\S+).*', '$1' }
-function Right-Key([int]$k) { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (116 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s); [W]::Go($x, $y); Start-Sleep -Milliseconds 100; if ([W]::At($x, $y) -ne 'FrameBar') { throw 'covered' }; [W]::RightDown(); [W]::RightUp(); Start-Sleep -Milliseconds 500 }
+function Right-Key([int]$k) { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (170 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s); [W]::Go($x, $y); Start-Sleep -Milliseconds 100; if ([W]::At($x, $y) -ne 'FrameBar') { throw 'covered' }; [W]::RightDown(); [W]::RightUp(); Start-Sleep -Milliseconds 500 }
 try {
   $body = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form -Property @{ Text = "frame hang test" }; $f.Show(); $f.WindowState = "Normal"; $f.Activate(); foreach ($i in 1..420) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }; $e = [DateTime]::Now.AddSeconds(40); while ([DateTime]::Now -lt $e) { }'
   $c = Start-Process pwsh -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))) -PassThru -WindowStyle Hidden; $script:Started += $c

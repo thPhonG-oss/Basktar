@@ -122,6 +122,15 @@ pub fn dot(size: i32, Rgb([r, g, b]): Rgb) -> Image {
     draw(size, size, |x, y| [f32::from(r), f32::from(g), f32::from(b), cover((x - half).hypot(y - half) - half)])
 }
 
+/// The black corner between a panel and the screen edge, beside its foot.
+pub fn joint(size: i32, mirrored: bool) -> Image {
+    let r = size as f32;
+    draw(size, size, |x, y| {
+        let x = if mirrored { r - x } else { x };
+        [0.0, 0.0, 0.0, cover(r - x.hypot(y))]
+    })
+}
+
 /// The whole launcher: it stands on the screen edge, behind the bar.
 pub fn launcher(l: &LauncherLayout) -> Image {
     standing(l.w, l.h, &l.body, l.joint, l.scale)
@@ -300,6 +309,21 @@ fn region_where(w: i32, h: i32, is_in: impl Fn(i32, i32) -> bool) -> Vec<RectI> 
         above = grown.into_iter().min().unwrap_or(row);
     }
     out
+}
+
+/// Makes an icon that is drawn in black alone white, or it would be lost on black. Takes premultiplied pixels.
+pub fn lift_black_ink(px: &mut [u8]) {
+    let (mut solid, mut bright) = (0, 0);
+    for p in px.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        solid += 1;
+        bright += usize::from(p[..3].iter().any(|c| u32::from(*c) * 255 / u32::from(p[3]) > 70));
+    }
+    // A square that is black all over is a ground, and has something else on it.
+    if solid > 0 && bright * 50 <= solid && solid * 10 < px.len() / 4 * 9 {
+        for p in px.as_chunks_mut::<4>().0 {
+            *p = [p[3]; 4];
+        }
+    }
 }
 
 /// Some shell icons come back with straight alpha. A colour brighter than its alpha proves it.
@@ -507,5 +531,22 @@ mod tests {
         assert_eq!(a, [100, 50, 25, 128]);
         premultiply(&mut a);
         assert_eq!(a, [100, 50, 25, 128]);
+    }
+
+    #[test]
+    fn only_an_icon_in_black_alone_turns_white() {
+        let icon = |ink: [u8; 4], other: [u8; 4]| [[[0; 4]; 40], [ink; 40], [other; 40]].concat().concat();
+        let mut logo = icon([0, 0, 0, 255], [10, 10, 10, 130]);
+        lift_black_ink(&mut logo);
+        assert_eq!(logo, icon([255; 4], [130; 4]), "and its soft edges stay soft");
+        for keep in [icon([0, 0, 0, 255], [0, 90, 200, 255]), icon([20, 20, 20, 255], [250, 250, 250, 255])] {
+            let mut now = keep.clone();
+            lift_black_ink(&mut now);
+            assert_eq!(now, keep, "colours stay");
+        }
+        let mut full = [[0u8, 0, 0, 255]; 100].concat();
+        lift_black_ink(&mut full);
+        assert_eq!(full, [[0u8, 0, 0, 255]; 100].concat(), "so does a black square");
+        lift_black_ink(&mut [0; 40]);
     }
 }

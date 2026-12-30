@@ -9,7 +9,7 @@ function Is-Open { [W]::IsWindowVisible((Popup)) }
 function Row { $l = (Get-Log) -match 'row (\d+) (\S+) (\S+)' | Select-Object -Last 1; if ($l -match 'row (\d+) (\S+) (\S+)') { @{ n = [int]$matches[1]; lights = $matches[3] } } else { @{ n = 0; lights = '' } } }
 function New-Form([string]$Text, [int]$Left) { $f = New-Object Windows.Forms.Form -Property @{ Text = $Text; StartPosition = 'Manual'; Left = $Left; Top = 100; Width = 460; Height = 200 }; $f.Show(); $f.WindowState = 'Normal'; Pump 150; $f }
 function Go-Key([int]$k) {
-  $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (116 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
+  $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (170 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
   [W]::Go($x, $y); Pump 80; if ([W]::At($x, $y) -ne 'FrameBar') { throw 'the bar is not under the mouse' }
 }
 function Click-Key([int]$k) { Go-Key $k; [W]::Down(); [W]::Up(); Pump 450 }

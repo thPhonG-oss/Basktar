@@ -173,6 +173,8 @@ pub struct LauncherLayout {
     pub joint: i32,
     /// The rest is relative to its own window.
     pub body: RectI,
+    /// How wide an app is, also while there are none.
+    pub cell_w: i32,
     pub cells: Vec<RectI>,
     pub field: RectI,
 }
@@ -204,6 +206,7 @@ impl LauncherLayout {
             w: w + 2 * joint,
             h: above + bar.h,
             joint,
+            cell_w,
             cells: (0..results).map(cell).collect(),
             field: RectI { x: left, y: body.y + above - px(LAUNCHER_BOTTOM) - field_h, w: inner, h: field_h },
             body,
@@ -360,5 +363,12 @@ mod tests {
             (l.key_at(116, 7), l.key_at(163, 50), l.key_at(164, 20), l.key_at(116, 6)),
             (Some(0), Some(0), None, None)
         );
+    }
+
+    #[test]
+    fn the_launcher_knows_the_size_of_an_app_before_any_is_found() {
+        let bar = Layout::new(1920, 1.25, crate::ui::tokens::metrics(Default::default(), 1080.0), 6);
+        let (none, some) = (LauncherLayout::new(&bar, 1920, 0), LauncherLayout::new(&bar, 1920, 3));
+        assert!(none.cells.is_empty() && none.cell_w == some.cells[0].w && none.cell_w > 100);
     }
 }

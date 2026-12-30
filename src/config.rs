@@ -46,6 +46,9 @@ pub struct Config {
     /// Absent until the person has answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_windows_taskbar: Option<bool>,
+    /// Whether Alt + Space opens the launcher. Absent until the person has answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt_space: Option<bool>,
     pub pinned: Vec<Pin>,
 }
 
@@ -57,6 +60,7 @@ impl Default for Config {
             scene: SceneChoice::Auto,
             size: SizeChoice::Auto,
             hide_windows_taskbar: None,
+            alt_space: None,
             pinned: vec![
                 pin("File Explorer", r"C:\Windows\explorer.exe"),
                 pin("Microsoft Edge", r"shell:AppsFolder\MSEdge"),
@@ -107,17 +111,16 @@ fn replace(dir: &Path, text: &str) -> io::Result<()> {
     fs::rename(next, dir.join(FILE))
 }
 
-/// Adds the answer to the first question. A file that a person wrote keeps everything else as it is.
-pub fn save_answer(dir: &Path, c: &Config, hide: bool) -> io::Result<()> {
+/// Adds an answer that `c` holds by now, under its name in the file. A file that a person wrote keeps everything else
+/// as it is.
+pub fn save_answer(dir: &Path, c: &Config, name: &str, answer: bool) -> io::Result<()> {
     match fs::read_to_string(dir.join(FILE)) {
         Ok(text) => {
             // The first line, because further down it could end up inside a pin.
             let rest = text.trim_start_matches('\u{feff}');
-            replace(dir, &format!("hide_windows_taskbar = {hide}\n{rest}"))
+            replace(dir, &format!("{name} = {answer}\n{rest}"))
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            save(dir, &Config { hide_windows_taskbar: Some(hide), ..c.clone() })
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => save(dir, c),
         Err(e) => Err(e),
     }
 }
@@ -244,6 +247,7 @@ mod tests {
             scene: SceneChoice::Dune,
             size: SizeChoice::Large,
             hide_windows_taskbar: Some(true),
+            alt_space: Some(false),
             pinned: vec![Pin { name: "Sổ tay".into(), path: r"C:\a b\n.exe".into() }],
         };
         save(&d, &c).unwrap();
@@ -267,19 +271,22 @@ mod tests {
         let d = folder("answer");
         let mine = "\u{feff}# my bar\r\nscene = \"tide\" # the green one\r\n\r\n[[pinned]]\r\nname = \"A\"\r\npath = 'C:\\a.exe'\r\n";
         fs::write(d.join("config.toml"), mine).unwrap();
-        save_answer(&d, &load(&d).config, true).unwrap();
+        save_answer(&d, &load(&d).config, "hide_windows_taskbar", true).unwrap();
+        save_answer(&d, &load(&d).config, "alt_space", false).unwrap();
         let now = fs::read_to_string(d.join("config.toml")).unwrap();
         assert!(now.ends_with(mine.trim_start_matches('\u{feff}')), "{now}");
         let c = load(&d).config;
-        assert_eq!((c.hide_windows_taskbar, c.scene, c.pinned.len()), (Some(true), SceneChoice::Tide, 1));
+        assert_eq!((c.hide_windows_taskbar, c.alt_space), (Some(true), Some(false)));
+        assert_eq!((c.scene, c.pinned.len()), (SceneChoice::Tide, 1));
         fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
     fn an_answer_without_a_file_writes_a_complete_one() {
         let d = folder("fresh");
-        save_answer(&d, &Config::default(), false).unwrap();
-        assert_eq!(load(&d).config, Config { hide_windows_taskbar: Some(false), ..Config::default() });
+        let c = Config { hide_windows_taskbar: Some(false), ..Config::default() };
+        save_answer(&d, &c, "hide_windows_taskbar", false).unwrap();
+        assert_eq!(load(&d).config, c);
         fs::remove_dir_all(d).unwrap();
     }
 

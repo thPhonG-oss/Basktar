@@ -7,7 +7,7 @@ function New-Charmap { @(Get-Process charmap -ErrorAction SilentlyContinue | Whe
 # Never clicks unless our bar is under the mouse.
 function Go-Key([int]$k) {
   $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96
-  $x = [int]($r.l + (116 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
+  $x = [int]($r.l + (170 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
   [W]::Go($x, $y); Start-Sleep -Milliseconds 120
   if ([W]::At($x, $y) -ne 'FrameBar') { throw 'the bar is not under the mouse' }
 }

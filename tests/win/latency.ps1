@@ -14,7 +14,7 @@ try {
     Remove-Item "$env:FRAME_HOME\frame.log"
     $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'icons_ms' } 8000)
     $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96
-    $y = $r.b - [int](28 * $s); $key = [int]($r.l + (116 + 54) * $s); $x = $key + [int](24 * $s); $px = $key + [int](5 * $s)
+    $y = $r.b - [int](28 * $s); $key = [int]($r.l + (170 + 54) * $s); $x = $key + [int](24 * $s); $px = $key + [int](5 * $s)
     $sw = [Diagnostics.Stopwatch]::StartNew(); foreach ($i in 1..50) { [void][W]::GetPixel($dc, $px, $y) }; $poll = $sw.Elapsed.TotalMilliseconds / 50
     $all = foreach ($i in 1..$Times) {
       [W]::Go($x, $r.t - 200); Start-Sleep -Milliseconds (230 + 7 * $i % 17)

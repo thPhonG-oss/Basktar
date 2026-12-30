@@ -3,7 +3,7 @@
 $mouse = New-Object W+P; [void][W]::GetCursorPos([ref]$mouse)
 function Tip { [W]::FindWindowW('FrameTip', [NullString]::Value) }
 function Shows { [W]::IsWindowVisible((Tip)) }
-function Key-At([int]$k) { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; @([int]($r.l + (116 + 54 * $k + 24) * $s), ($r.b - [int](28 * $s))) }
+function Key-At([int]$k) { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; @([int]($r.l + (170 + 54 * $k + 24) * $s), ($r.b - [int](28 * $s))) }
 function Go-Key([int]$k) { $x, $y = Key-At $k; [W]::Go($x, $y); if ([W]::At($x, $y) -ne 'FrameBar') { throw 'the bar is not under the mouse' } }
 try {
   Set-Config "hide_windows_taskbar = false`npinned = [{ name = 'One', path = 'C:\nowhere\1.exe' }, { name = 'A much longer name', path = 'C:\nowhere\2.exe' }, { name = 'Three', path = 'C:\nowhere\3.exe' }]"

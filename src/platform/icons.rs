@@ -1,5 +1,9 @@
 //! App icons from the Windows shell. Slow (tens of milliseconds each), so they load on a worker and are cached.
-use crate::{app::Event, platform::window::Sender, ui::raster::premultiply};
+use crate::{
+    app::Event,
+    platform::window::Sender,
+    ui::raster::{lift_black_ink, premultiply},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -74,6 +78,7 @@ fn from_shell(path: &str, px: i32) -> Result<Vec<u8>> {
         let _ = DeleteObject(bitmap.into());
         let (mut bits, w, h) = read?;
         premultiply(&mut bits);
+        lift_black_ink(&mut bits);
         if w > px || h > px {
             return Err(Error::new(E_UNEXPECTED, format!("the shell returned {w} x {h} for {px}")));
         }

@@ -9,7 +9,7 @@ function Pump([int]$Ms) { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.
 function Map { [W]::FindWindowW([NullString]::Value, 'Character Map') }
 function In-Front { (Map) -ne [IntPtr]::Zero -and [W]::GetForegroundWindow() -eq (Map) }
 function Click-Key([int]$k, [int]$Times = 1) {
-  $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (116 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
+  $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $x = [int]($r.l + (170 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
   [W]::Go($x, $y); Start-Sleep -Milliseconds 80
   if ([W]::At($x, $y) -ne 'FrameBar') { throw 'the bar is not under the mouse' }
   foreach ($i in 1..$Times) { [W]::Down(); [W]::Up(); Start-Sleep -Milliseconds 60 }
@@ -40,8 +40,8 @@ try {
 
   # Freeze the app, as a hung one would be, in each state a click can meet. The bar must still answer.
   $id = (New-Charmap)[0].Id
-  function Answers { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $dc = [W]::GetDC([IntPtr]::Zero); $px = [int]($r.l + (170 + 5) * $s); $y = $r.b - [int](28 * $s)
-    $was = [W]::GetPixel($dc, $px, $y); $sw = [Diagnostics.Stopwatch]::StartNew(); [W]::Go([int]($r.l + 194 * $s), $y)
+  function Answers { $r = [W]::Rect((Get-Bar)); $s = [W]::Dpi($r.l + 50, $r.t) / 96; $dc = [W]::GetDC([IntPtr]::Zero); $px = [int]($r.l + (224 + 5) * $s); $y = $r.b - [int](28 * $s)
+    $was = [W]::GetPixel($dc, $px, $y); $sw = [Diagnostics.Stopwatch]::StartNew(); [W]::Go([int]($r.l + 248 * $s), $y)
     while ([W]::GetPixel($dc, $px, $y) -eq $was -and $sw.ElapsedMilliseconds -lt 1500) { }; $sw.ElapsedMilliseconds }
   foreach ($state in 'behind another window', 'minimized', 'in front') {
     if ($state -eq 'minimized') { [void][W]::ShowWindowAsync((Map), 6) } elseif ($state -eq 'in front') { Click-Key 0 }

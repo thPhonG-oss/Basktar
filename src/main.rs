@@ -81,25 +81,36 @@ fn show(home: &home::Home) -> windows::core::Result<()> {
     end
 }
 
-/// The settings, after asking the one question that needs an answer before the bar can be placed.
+/// The settings, after asking what only the person can decide.
 fn settings(home: &home::Home) -> config::Config {
     let config::Loaded { mut config, problem, may_save } = config::load(&home.config);
     if let Some(p) = problem {
         tracing::warn!("settings not used, defaults apply until the file is fixed: {p}");
     }
-    if config.hide_windows_taskbar.is_none() && may_save {
-        let hide = window::ask("Frame", QUESTION);
-        config.hide_windows_taskbar = Some(hide);
-        if let Err(e) = config::save_answer(&home.config, &config, hide) {
-            tracing::error!("the answer was not saved, so the question will come again: {e}");
+    let mut ask = |answer: fn(&mut config::Config) -> &mut Option<bool>, name: &str, question: &str| {
+        if answer(&mut config).is_none() && may_save {
+            let yes = window::ask("Frame", question);
+            *answer(&mut config) = Some(yes);
+            if let Err(e) = config::save_answer(&home.config, &config, name, yes) {
+                tracing::error!("the answer was not saved, so the question will come again: {e}");
+            }
         }
-    }
+    };
+    ask(|c| &mut c.hide_windows_taskbar, "hide_windows_taskbar", TASKBAR_QUESTION);
+    ask(|c| &mut c.alt_space, "alt_space", SHORTCUT_QUESTION);
     config
 }
 
-const QUESTION: &str = "Hide the Windows taskbar while Frame is running?
+const TASKBAR_QUESTION: &str = "Hide the Windows taskbar while Frame is running?
 
 Frame sits on the bottom edge of the screen, where the Windows taskbar is. \
 Choose Yes to let the Windows taskbar hide itself. Frame puts your setting back when it quits.
 
 Choose No to keep both. Frame will sit above it.";
+
+const SHORTCUT_QUESTION: &str = "Open search with Alt + Space?
+
+Windows uses this shortcut for the menu of a window, to move or resize it with the keyboard. \
+Choose Yes to let Frame have it while it runs.
+
+Choose No to keep it as it is. The search key on the bar works either way.";

@@ -2,7 +2,7 @@
 use crate::{app::Event, model::search::Entry, platform::window::Sender};
 use std::{fs, io, path::PathBuf};
 use windows::{
-    Win32::{System::Com::*, UI::Shell::*},
+    Win32::{Storage::EnhancedStorage::*, System::Com::*, UI::Shell::*},
     core::*,
 };
 
@@ -36,18 +36,46 @@ pub fn load(file: PathBuf, to: Sender) {
     }
 }
 
-/// One app per line: its ID, a tab, its name.
+/// One app per line, with tabs between: its ID, its name, and its program file or nothing.
 fn parse(text: &str) -> Vec<Entry> {
-    let entry = |line: &str| line.split_once('\t').map(|(id, name)| Entry { id: id.into(), name: name.into() });
+    let entry = |line: &str| {
+        let mut parts = line.split('\t');
+        let (id, name) = (parts.next()?.to_owned(), parts.next()?.to_owned());
+        Some(Entry { id, name, target: parts.next().filter(|t| !t.is_empty()).map(str::to_owned) })
+    };
     text.lines().filter_map(entry).collect()
 }
 
 fn save(file: &PathBuf, apps: &[Entry]) -> io::Result<()> {
     let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-    let text: String = apps.iter().map(|a| format!("{}\t{}\n", clean(&a.id), clean(&a.name))).collect();
+    let target = |a: &Entry| clean(a.target.as_deref().unwrap_or_default());
+    let line = |a: &Entry| format!("{}\t{}\t{}\n", clean(&a.id), clean(&a.name), target(a));
+    let text: String = apps.iter().map(line).collect();
     let next = file.with_extension("tmp");
     fs::write(&next, text)?;
     fs::rename(next, file)
+}
+
+/// The program file behind an entry, and whether it is started with arguments.
+fn target(item: &IShellItem) -> Option<(String, bool)> {
+    let item: IShellItem2 = item.cast().ok()?;
+    let read = |key| {
+        // SAFETY: COM is ready on this thread. The string is ours, and is freed once.
+        unsafe {
+            let raw = item.GetString(key).ok()?;
+            let text = raw.to_string().ok();
+            CoTaskMemFree(Some(raw.0.cast()));
+            text.filter(|t| !t.is_empty())
+        }
+    };
+    Some((read(&PKEY_Link_TargetParsingPath)?, read(&PKEY_Link_Arguments).is_some()))
+}
+
+/// Whether a shortcut was left behind by a program that is no longer here. Only asks for files on a drive: a network
+/// may take long to answer.
+fn is_gone(target: &str) -> bool {
+    let on_drive = matches!(target.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic());
+    on_drive && fs::metadata(target).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
 }
 
 fn ask() -> Result<Vec<Entry>> {
@@ -75,9 +103,15 @@ fn ask() -> Result<Vec<Entry>> {
                     continue;
                 };
                 // Links to web pages are in the same folder.
-                if !id.starts_with("http") && !name.trim().is_empty() {
-                    apps.push(Entry { id, name });
+                if id.starts_with("http") || name.trim().is_empty() {
+                    continue;
                 }
+                let target = target(item);
+                if target.as_ref().is_some_and(|(file, _)| is_gone(file)) {
+                    continue;
+                }
+                let target = target.filter(|(_, arguments)| !arguments).map(|(file, _)| file);
+                apps.push(Entry { id, name, target });
             }
         }
     }
@@ -92,12 +126,22 @@ mod tests {
     #[test]
     fn the_list_reads_back_the_same() {
         let file = std::env::temp_dir().join(format!("frame-apps-{}.tsv", std::process::id()));
-        let app = |id: &str, name: &str| Entry { id: id.into(), name: name.into() };
-        let apps = [app("A!B", "Ghi chú"), app(r"C:\x y.exe", "X\tY")];
+        let app = |id: &str, name: &str| Entry { id: id.into(), name: name.into(), target: None };
+        let with = |a: Entry| Entry { target: Some(r"C:\x y.exe".into()), ..a };
+        let apps = [app("A!B", "Ghi chú"), with(app(r"{1AC1}\x y.exe", "X\tY"))];
         save(&file, &apps).unwrap();
         let back = parse(&fs::read_to_string(&file).unwrap());
-        assert_eq!(back, [app("A!B", "Ghi chú"), app(r"C:\x y.exe", "X Y")]);
+        assert_eq!(back, [app("A!B", "Ghi chú"), with(app(r"{1AC1}\x y.exe", "X Y"))]);
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn only_a_missing_file_on_a_drive_is_gone() {
+        assert!(is_gone(r"C:\nowhere\gone.exe"));
+        let here = std::env::current_exe().unwrap();
+        for there in [here.to_str().unwrap(), r"\\server\share\app.exe", "::{5399E694-6CE5}", "app.exe", ""] {
+            assert!(!is_gone(there), "{there}");
+        }
     }
 
     #[test]
