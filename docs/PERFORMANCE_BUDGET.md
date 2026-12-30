@@ -107,7 +107,7 @@ The order flips between rounds, so **no cost was detectable above desktop noise*
 | The NVIDIA GPU is woken, draining the battery | Never create a default-adapter device; use WARP or the minimum-power adapter |
 | Title-change events flood the UI thread | Filter to tracked windows first; count events per minute in debug builds |
 | Icons and text grow surface memory | Load at the exact size needed; release when an app leaves the bar |
-| WARP too slow for the launcher's text and scrolling | Measure in Phase 3 before reusing it there |
+| Reading over a hundred shortcuts wakes the disk on every opening of the launcher | One worker, after the panel shows; the kept list answers first |
 | Animations run at 144 Hz | Short, only after user action, none looping |
 
 ## Method

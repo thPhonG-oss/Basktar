@@ -149,7 +149,7 @@ The bar may use the width of the screen minus 48. Then, in this order: fold unpi
 
 | Panel | Opened by | Grows | Width | Height | Radius |
 | --- | --- | --- | --- | --- | --- |
-| Launcher | Search key | up, out of the whole bar | same as the bar | 364 | 24 |
+| Launcher | Search key | up, out of the whole bar | same as the bar, at least 640 | 364 | 24 |
 | Quick settings | Status button | out of the bottom right corner | 360 | 292 | 28 |
 | Notifications | Clock | out of the bottom left corner | 400 | content, 272 when empty | 28 |
 | Tray | Arrow | up, above the arrow | 176 | 114 | 24 |
@@ -170,7 +170,7 @@ Rules for all of them:
 
 **Window list.** 320 wide, rises above the key when an app with several windows is clicked. One row per window, last used first, title cut with an ellipsis. A dot of `glow` marks the one in front; minimized ones are `text-secondary` and say so. Pointing at a row shows a close button. At most ten rows, then it scrolls.
 
-**Launcher.** Six columns of icons at 52, names in `small`. Search field at the bottom, 50 high, radius 16, already focused. At most 12 results. The first is highlighted and opens with Enter. A name whose word starts with the text ranks above one that merely contains it. Nothing found: "No app by that name".
+**Launcher.** Six columns of icons at 52, names in `small`. One row stands on the field, two fill the panel. Search field at the bottom, 50 high, radius 16, already focused, with a caret that does not blink. Without a text it shows the apps used last, then the others by name. The arrow keys walk the grid, and a click or Enter opens. An app that runs is brought forward instead of started again. An icon in black ink alone is drawn white. At most 12 results. The first is highlighted and opens with Enter. A name whose word starts with the text ranks above one that merely contains it. Nothing found: "No app by that name".
 
 **Quick settings.** Four switches, 56 × 52, radius 15; lit ones use `glow` with an `on-light` glyph. Two sliders, 48 high, radius 16, filled with `glow`. A row of scenes, 40 × 30. Something that is missing keeps its place, dimmed, and says why.
 
