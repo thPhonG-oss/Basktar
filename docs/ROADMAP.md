@@ -33,9 +33,9 @@ Also not checked: sleep and wake, a real restart of Explorer (only the notice wa
 
 ## Phase 2: functional taskbar
 
-Split in three. **2a, running apps,** is built ([plan](superpowers/plans/2026-12-30-phase-2a-running-apps.md)): tracking, grouping, the running and active light, and raise, minimize and restore. **2b, names, menus and window lists,** is built too ([plan](superpowers/plans/2026-12-30-phase-2b-menus.md)). **2c, keyboard and screen reader,** is the last part ([plan](superpowers/plans/2026-12-30-phase-2c-keyboard.md)).
+Split in three. **2a, running apps,** is built ([plan](superpowers/plans/2026-12-30-phase-2a-running-apps.md)): tracking, grouping, the running and active light, and raise, minimize and restore. **2b, names, menus and window lists,** is built too ([plan](superpowers/plans/2026-12-30-phase-2b-menus.md)). **2c, keyboard and screen reader,** is built as well ([plan](superpowers/plans/2026-12-30-phase-2c-keyboard.md)).
 
-To try by hand: clicking the bar while a hung app is in front. A script cannot, because then its clicks reach no window at all.
+To try by hand: Narrator on the bar and its menus, and Alt + B from Notepad, an Office app and a browser, to see that the release of Alt opens no menu there. Also clicking the bar while a hung app is in front. A script cannot, because then its clicks reach no window at all.
 
 1. First, a check that a bar that never activates may activate other windows, including an app that was started with a double click, and drawings for the app menu, window list and tooltip.
 2. Window tracking and grouping, tested on the pure model.

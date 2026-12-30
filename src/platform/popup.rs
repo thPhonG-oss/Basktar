@@ -53,14 +53,18 @@ extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
         WM_MOUSEWHEEL => Input::Wheel(-i32::from((w.0 >> 16) as i16)),
         WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
             VK_UP => Input::Key(Key::Up),
+            VK_TAB if shift() => Input::Key(Key::Up),
             VK_DOWN | VK_TAB => Input::Key(Key::Down),
             VK_HOME => Input::Key(Key::Home),
             VK_END => Input::Key(Key::End),
+            // Held down since before the menu opened, it would choose something nobody has seen yet.
+            VK_RETURN | VK_SPACE if crate::platform::window::is_repeat(l) => return LRESULT(0),
             VK_RETURN | VK_SPACE => Input::Key(Key::Enter),
             VK_DELETE => Input::Key(Key::Delete),
             VK_ESCAPE => Input::Close,
             _ => return LRESULT(0),
         },
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => return LRESULT(0),
         WM_CLOSE => Input::Close,
         WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => Input::Lost,
         // SAFETY: forwards exactly what Windows passed in.
@@ -70,6 +74,11 @@ extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
     let listener = Sender::new(HWND(unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as _));
     listener.send(Event::Popup(input));
     LRESULT(0)
+}
+
+fn shift() -> bool {
+    // SAFETY: no preconditions. The state is the one at the time of this message.
+    unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 }
 }
 
 /// Hidden until `open`.

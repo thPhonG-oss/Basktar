@@ -111,9 +111,9 @@ The name of an app has a small window of its own that never takes the focus.
 
 ## Keyboard and screen readers
 
-`Alt + B` is a registered hotkey. It gives the bar the keyboard on purpose, with `SetForegroundWindow`; a click still never does. While the bar or its menu has the keyboard, "the window in front" means the one from before. When the bar lets go, it gives the keyboard back.
+`Alt + B` is a registered hotkey. It gives the bar the keyboard on purpose, with `SetForegroundWindow`; a click still never does. While the bar or its menu has the keyboard, "the window in front" means the one from before. When the bar lets go, it gives the keyboard back; if that window is closed or minimized by then, the next one gets it, or the desktop. It must never stay with a window of ours that shows nothing. A menu that is open moves along when the row changes. Alt + F4 on the bar only leaves it.
 
-Screen readers use UI Automation (`platform/access.rs`). The bar is a toolbar with a button per key, a menu is a menu with its commands. Their questions can come at any moment, so they are answered from a copy that `App` updates; what they ask for arrives as an ordinary event. The provider hangs on the window as a property, because the window procedure cannot reach `App`.
+Screen readers use UI Automation (`platform/access.rs`). The bar is a toolbar with a button per key, which can be invoked and expanded to its menu; a menu is a menu with its commands. Their questions can come at any moment, so they are answered from a copy that `App` updates; what they ask for arrives as an ordinary event. The provider hangs on the window as a property, because the window procedure cannot reach `App`.
 
 ## Monitors and DPI
 

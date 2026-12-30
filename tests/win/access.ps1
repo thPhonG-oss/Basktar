@@ -20,7 +20,13 @@ try {
   $keys[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Check 'invoking opens the app' (Wait-Until { Get-Process charmap -ErrorAction SilentlyContinue } 4000)
   Check 'and its state is told' (Wait-Until { (Name-Of (Parts $bar)[0]) -match '^Character Map, (running|in front)$' } 3000) (Name-Of (Parts $bar)[0])
+  Check 'invoking brings it to the front' (Wait-Until { [W]::GetForegroundWindow() -eq [W]::FindWindowW([NullString]::Value, 'Character Map') } 2000)
   Get-Process charmap | Stop-Process; Check 'also when it ends' (Wait-Until { (Name-Of (Parts $bar)[0]) -eq 'Character Map' } 2000)
+  $menuOf = { [W]::FindWindowW('FramePopup', [NullString]::Value) }
+  try { $e = (Parts $bar)[0].GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern); $e.Expand(); $opened = Wait-Until { [W]::IsWindowVisible((& $menuOf)) } 1500 } catch { $opened = $false }
+  Check 'expanding a key opens its menu' $opened
+  if ($opened) { Check 'and says so' ($e.Current.ExpandCollapseState -eq 'Expanded'); $e.Collapse(); Check 'collapsing closes it' (Wait-Until { ![W]::IsWindowVisible((& $menuOf)) } 1500) }
+  if ([W]::GetForegroundWindow() -eq (Get-Bar)) { [W]::Key(0x1B) }; Start-Sleep -Milliseconds 200
   $x = [int](($r.Left + $r.Right) / 2); $y = [int](($r.Top + $r.Bottom) / 2); [W]::Go($x, $y); Start-Sleep -Milliseconds 100
   if ([W]::At($x, $y) -ne 'FrameBar') { throw 'covered' }; [W]::RightDown(); [W]::RightUp(); Start-Sleep -Milliseconds 500
   $h = [W]::FindWindowW('FramePopup', [NullString]::Value); $menu = $AE::FromHandle($h); $items = Parts $menu

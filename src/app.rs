@@ -9,7 +9,7 @@ use crate::{
         pointer::{Input, Look, Pointer},
     },
     platform::{
-        access::{Access, Item, Kind},
+        access::{Access, Ask, Item, Kind},
         appbar::{self, AppBar},
         icons,
         launch::{self, Outcome},
@@ -56,10 +56,11 @@ pub enum Event {
     },
     /// Alt + B.
     Hotkey,
-    /// A screen reader asks to use a key of the bar, or a row of a menu.
-    Invoke {
+    /// A screen reader wants something done with a key of the bar, or a row of a menu.
+    Reader {
         kind: Kind,
         id: i32,
+        ask: Ask,
     },
     /// A key press while the bar has the keyboard.
     Press(Press),
@@ -253,6 +254,8 @@ pub struct App {
     /// What a screen reader sees of the bar and of the menu.
     bar_access: Option<Access>,
     popup_access: Option<Access>,
+    /// How many menus have opened, to tell them apart.
+    menus_opened: i32,
     tip: Tip,
     popup: Option<Popup>,
     /// Windows that Windows hid because they hang.
@@ -301,6 +304,7 @@ impl App {
                 .inspect_err(|e| tracing::error!("screen readers cannot read the bar: {e}"))
                 .ok(),
             popup_access: None,
+            menus_opened: 0,
             tip: Tip::default(),
             popup: None,
             hung: vec![],
@@ -330,15 +334,14 @@ impl App {
             Event::Quit => return ControlFlow::Break(Ok(())),
             Event::Popup(input) => self.popup_input(input),
             Event::Hotkey => self.hotkey(),
-            Event::Invoke { kind: Kind::Bar, id } => {
-                let key = self.view.as_ref().and_then(|v| v.keys.iter().find(|k| k.id.number() == id)).cloned();
-                if let Some(key) = key {
-                    self.click(key, false, false);
-                }
-            }
-            Event::Invoke { kind: Kind::Menu, id } => {
-                if let Some(c) = self.popup.as_ref().and_then(|p| p.menu.command(p.menu.row_of(id)?)) {
-                    self.choose(c);
+            Event::Reader { kind: Kind::Bar, id, ask } => self.reader_asks(id, ask),
+            Event::Reader { kind: Kind::Menu, id, ask } => {
+                let Some(p) = &mut self.popup else { return ControlFlow::Continue(()) };
+                let Some(row) = p.menu.row_of(id) else { return ControlFlow::Continue(()) };
+                p.menu.point(Some(row));
+                match (ask, p.menu.command(row)) {
+                    (Ask::Invoke, Some(c)) => self.choose(c),
+                    _ => self.mark_popup(),
                 }
             }
             Event::Press(p) => self.press(p),
@@ -348,7 +351,7 @@ impl App {
             }
             Event::DisplayChanged => {
                 self.leave(true);
-                self.close_popup(false);
+                self.close_popup(true);
                 self.hide_name();
                 if self.wanted_monitor() != self.view.as_ref().map(|v| v.monitor.clone()) {
                     window::hide(self.bar);
@@ -485,6 +488,8 @@ impl App {
                     .ok();
             }
         }
+        // Only now is it known where the keys are.
+        self.tell_bar();
     }
 
     /// Shows the bar, unless something is full screen on its monitor. Called whenever that may have changed.
@@ -754,7 +759,7 @@ impl App {
         let item = |(k, r): (&Key, &RectI)| {
             let light = self.apps.position(k.id).map_or(Light::Off, |i| self.apps.light(i));
             let name = apps::say(&self.name_of(k), light, self.apps.windows_of(k.id).len());
-            Item { id: k.id.number(), name, at: RectI { x: r.x + x, y: r.y + y, ..*r } }
+            Item { id: k.id.number(), name, at: RectI { x: r.x + x, y: r.y + y, ..*r }, note: false }
         };
         let focus = self.focus.at().and_then(|at| v.keys.get(at)).map(|k| k.id.number());
         a.show(v.keys.iter().zip(&v.layout.keys).map(item).collect(), focus);
@@ -762,14 +767,24 @@ impl App {
 
     /// Tells a screen reader what is in the menu.
     fn tell_popup(&self) {
+        if let Some(a) = &self.bar_access {
+            a.set_open(self.popup.as_ref().map(|p| p.of.id.number()));
+        }
         let Some(a) = &self.popup_access else { return };
         let Some(p) = &self.popup else { return a.show(vec![], None) };
         let (x, y) = window::origin(self.bar);
         let (x, y) = (x + p.layout.x, y + p.layout.y);
         let rows = p.menu.rows.iter().enumerate().skip(p.layout.first).zip(&p.layout.rows);
         let items = rows.filter_map(|((i, row), r)| {
-            p.menu.command(i)?;
-            Some(Item { id: p.menu.id_of(i), name: row.say(), at: RectI { x: r.x + x, y: r.y + y, ..*r } })
+            let note = p.menu.command(i).is_none();
+            let name = row.say();
+            // A line has nothing to say.
+            (!name.is_empty()).then(|| Item {
+                id: p.menu.id_of(i),
+                name,
+                at: RectI { x: r.x + x, y: r.y + y, ..*r },
+                note,
+            })
         });
         a.show(items.collect(), p.menu.over.map(|o| p.menu.id_of(o)));
     }
@@ -778,17 +793,50 @@ impl App {
         self.view.as_ref().map(|v| v.keys.iter().map(|k| k.id).collect()).unwrap_or_default()
     }
 
+    /// A screen reader stands in for the keyboard, so it gets what the keyboard gets.
+    fn reader_asks(&mut self, id: i32, ask: Ask) {
+        let Some((at, key)) = self
+            .view
+            .as_ref()
+            .and_then(|v| v.keys.iter().enumerate().find(|(_, k)| k.id.number() == id).map(|(at, k)| (at, k.clone())))
+        else {
+            return;
+        };
+        let back = self.menu_back();
+        match ask {
+            Ask::Invoke => {
+                self.close_popup(false);
+                self.leave(true);
+                self.focus_back = back;
+                self.click(key, false, true);
+            }
+            Ask::Expand => {
+                self.leave(false);
+                self.open_popup(key, false, back, true);
+            }
+            Ask::Collapse if self.popup.as_ref().is_some_and(|p| p.of.id == key.id) => self.close_menu(),
+            Ask::Collapse => {}
+            Ask::Focus => {
+                self.close_popup(false);
+                self.enter(back, Some(at));
+            }
+        }
+    }
+
     /// Alt + B: gives the bar the keyboard, or takes it away again.
     fn hotkey(&mut self) {
         if self.focus.at().is_some() {
             return self.leave(true);
         }
-        let back = self.popup.as_ref().map_or_else(windows::front, |p| p.back);
-        self.close_popup(false);
+        let back = self.menu_back();
+        // The bar takes the keyboard before the menu hides: Windows lets us pass it on only while we have it.
+        let popup = self.popup.take();
         let ids = self.key_ids();
         let active =
             ids.iter().position(|id| self.apps.position(*id).is_some_and(|i| self.apps.light(i) == Light::Active));
         self.enter(back, active);
+        self.popup = popup;
+        self.close_popup(false);
     }
 
     /// Gives the bar the keyboard, on this key.
@@ -812,8 +860,8 @@ impl App {
         }
         self.focus.leave();
         self.show_focus();
-        if give_back && let Some(back) = self.focus_back {
-            windows::focus(back);
+        if give_back {
+            windows::give_back(self.focus_back);
         }
     }
 
@@ -827,6 +875,14 @@ impl App {
         self.tip.over = at;
         if at.is_some() {
             self.show_name();
+        }
+    }
+
+    /// Puts the outline back after the row was drawn anew.
+    fn keep_focus(&mut self) {
+        if self.focus.at().is_some() {
+            self.focus.follow(&self.key_ids());
+            self.show_focus();
         }
     }
 
@@ -872,6 +928,8 @@ impl App {
             "menu"
         };
         tracing::debug!("{what} of {}", of.pin.path);
+        self.menus_opened += 1;
+        menu.serial = self.menus_opened;
         if by_keys {
             menu.key(crate::model::menu::Key::Down);
         }
@@ -924,7 +982,11 @@ impl App {
                 .ok();
         }
         self.tell_popup();
-        popup::open(window, place, &region)
+        let opened = popup::open(window, place, &region);
+        if let Some(a) = &self.popup_access {
+            a.tell_menu(true);
+        }
+        opened
     }
 
     /// Where the menu goes on the screen, and its shape.
@@ -937,14 +999,34 @@ impl App {
     fn close_popup(&mut self, give_back: bool) {
         let Some(p) = self.popup.take() else { return };
         // Before hiding: Windows lets us pass on the focus only while we have it.
-        if give_back && let Some(back) = p.back {
-            windows::focus(back);
+        if give_back {
+            windows::give_back(p.back);
         }
         if let Some(w) = self.popup_window {
             window::hide(w);
         }
         self.tell_popup();
+        if let Some(a) = &self.popup_access {
+            a.tell_menu(false);
+        }
         self.show_looks();
+    }
+
+    /// Closes a menu because the person is done with it, and goes back to where they came from: the key, if the keyboard
+    /// opened it.
+    fn close_menu(&mut self) {
+        let Some(p) = &self.popup else { return };
+        if !p.by_keys {
+            return self.close_popup(true);
+        }
+        let (id, back) = (p.of.id, p.back);
+        // An app that has just gone has no key any more. Then the first one will do.
+        let at = self.key_ids().iter().position(|k| *k == id);
+        // First the bar, then hide: Windows lets us pass the keyboard on only while we have it.
+        let popup = self.popup.take();
+        self.enter(back, at);
+        self.popup = popup;
+        self.close_popup(false);
     }
 
     /// Draws an open menu again after its rows changed.
@@ -1008,29 +1090,23 @@ impl App {
                 p.menu.point(None);
                 self.redraw_popup();
             }
-            popup::Input::Close => {
-                let (id, back, by_keys) = (p.of.id, p.back, p.by_keys);
-                if !by_keys {
-                    return self.close_popup(true);
-                }
-                let at = self.key_ids().iter().position(|k| *k == id);
-                // First the bar, then hide: Windows lets us pass the keyboard on only while we have it.
-                let popup = self.popup.take();
-                self.enter(back, at);
-                self.popup = popup;
-                return self.close_popup(false);
-            }
+            popup::Input::Close => return self.close_menu(),
             popup::Input::Lost => return self.close_popup(false),
         }
+        self.mark_popup();
+        if let Some(c) = chosen {
+            self.choose(c);
+        }
+    }
+
+    /// Shows and tells which row is marked.
+    fn mark_popup(&mut self) {
         if let Some(p) = &mut self.popup
             && let Err(e) = p.scene.mark(&p.menu)
         {
             tracing::error!("the menu is not right: {e}");
         }
         self.tell_popup();
-        if let Some(c) = chosen {
-            self.choose(c);
-        }
     }
 
     fn choose(&mut self, c: Command) {
@@ -1077,7 +1153,7 @@ impl App {
             return;
         }
         if p.list && p.menu.gone(id) {
-            if p.menu.rows.is_empty() { self.close_popup(true) } else { self.redraw_popup() }
+            if p.menu.rows.is_empty() { self.close_menu() } else { self.redraw_popup() }
         }
     }
 
@@ -1135,7 +1211,7 @@ impl App {
         match &self.popup {
             Some(p) => p.back,
             None if self.focus.at().is_some() => self.focus_back,
-            None => windows::front(),
+            None => windows::front_of_others(),
         }
     }
 
@@ -1258,6 +1334,7 @@ impl App {
         self.compose(monitor)?;
         self.place();
         self.reveal();
+        self.keep_focus();
         window::after(self.bar, TIMER_SPACE, SPACE_MS);
         Ok(())
     }
@@ -1270,16 +1347,18 @@ impl App {
             && (v.full || self.apps.keys().count() == v.keys.len());
         if !same {
             let monitor = v.monitor.clone();
-            self.close_popup(true);
             self.hide_name();
             self.tip.over = None;
             self.pointer = Pointer::default();
             self.compose(monitor)?;
             self.place();
-            if self.focus.at().is_some() {
-                self.focus.follow(&self.key_ids());
-                self.show_focus();
+            // An open menu moves along with its key, and closes only if that is gone.
+            match &self.popup {
+                Some(p) if self.key_ids().contains(&p.of.id) => self.redraw_popup(),
+                Some(_) => self.close_menu(),
+                None => {}
             }
+            self.keep_focus();
         }
         self.show_lights();
         Ok(())

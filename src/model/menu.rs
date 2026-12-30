@@ -76,6 +76,8 @@ pub struct Menu {
     pub over: Option<usize>,
     /// The first row in view.
     pub first: usize,
+    /// Another number for each menu that opens.
+    pub serial: i32,
 }
 
 impl Menu {
@@ -98,7 +100,7 @@ impl Menu {
                 vec![new, pin, Row::Line, item(&close, Glyph::Close, Command::CloseAll)]
             }
         };
-        Self { rows, over: None, first: 0 }
+        Self { rows, over: None, first: 0, serial: 0 }
     }
 
     /// The windows of one app, in the order given.
@@ -107,18 +109,19 @@ impl Menu {
             let title = if title.trim().is_empty() { app.to_owned() } else { title };
             Row::Window { title, id, state }
         };
-        Self { rows: windows.into_iter().map(row).collect(), over: None, first: 0 }
+        Self { rows: windows.into_iter().map(row).collect(), over: None, first: 0, serial: 0 }
     }
 
     pub fn command(&self, row: usize) -> Option<Command> {
         self.rows.get(row)?.command()
     }
 
-    /// Names a row for as long as it means the same thing: a window by its handle, a command by its place.
+    /// Names a row for as long as it means the same thing: a window by its handle, a command by its menu and place.
+    /// Handles are positive, so commands count down from -1.
     pub fn id_of(&self, row: usize) -> i32 {
         match self.rows.get(row) {
             Some(Row::Window { id, .. }) => id.0 as i32,
-            _ => row as i32,
+            _ => -1 - (self.serial % 1_000_000) * 100 - row as i32,
         }
     }
 
@@ -277,6 +280,15 @@ mod tests {
         m.gone(WindowId(3));
         assert_eq!((m.over, m.key(Key::Enter)), (None, None), "Enter must not act on a neighbour");
         assert!(!m.gone(WindowId(9)));
+    }
+
+    #[test]
+    fn a_command_has_another_id_in_every_menu() {
+        let (mut a, mut b) = (Menu::app(true, 1, false), Menu::app(true, 1, false));
+        (a.serial, b.serial) = (1, 2);
+        assert!(a.id_of(3) != b.id_of(3) && a.row_of(a.id_of(3)) == Some(3));
+        assert_eq!(b.row_of(a.id_of(3)), None, "an old answer must not act on another app");
+        assert_eq!(three().id_of(0), 1, "a window is known by its handle");
     }
 
     #[test]

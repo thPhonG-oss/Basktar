@@ -192,15 +192,27 @@ pub fn raise(id: WindowId) {
     }
 }
 
-/// Gives the focus back to a window, without restoring it.
-pub fn focus(id: WindowId) {
+/// Gives the keyboard back to a window, without restoring it. False if it cannot take it.
+fn focus(id: WindowId) -> bool {
+    let h = HWND(id.0 as _);
     // SAFETY: as in `raise`.
-    unsafe {
-        let h = HWND(id.0 as _);
-        if !IsIconic(h).as_bool() && !SetForegroundWindow(h).as_bool() {
-            tracing::info!("the focus did not go back");
-        }
+    unsafe { is_visible_root(h) && !IsIconic(h).as_bool() && SetForegroundWindow(h).as_bool() }
+}
+
+/// Gives the keyboard back to where it was. If that window is gone or minimized by now, the next one gets it, or the
+/// desktop. Whatever happens, it must not stay with a window of ours that shows nothing.
+pub fn give_back(to: Option<WindowId>) {
+    // SAFETY: no preconditions; the handles come from the last list and may be stale, which `focus` allows for.
+    let shell = unsafe { GetShellWindow() };
+    let next = || snapshot().into_iter().rev().any(|w| !w.minimized && focus(w.id));
+    if !(to.is_some_and(focus) || next() || unsafe { SetForegroundWindow(shell) }.as_bool()) {
+        tracing::warn!("nobody took the keyboard back");
     }
+}
+
+/// The window in front, unless it is one of ours.
+pub fn front_of_others() -> Option<WindowId> {
+    front().filter(|f| process_of(HWND(f.0 as _)) != std::process::id())
 }
 
 pub fn minimize(id: WindowId) {

@@ -24,6 +24,16 @@ pub enum Kind {
     Menu,
 }
 
+/// What a screen reader wants done with an item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Invoke,
+    /// Opens the menu of a key.
+    Expand,
+    Collapse,
+    Focus,
+}
+
 /// A key of the bar or a row of a menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -32,6 +42,8 @@ pub struct Item {
     pub name: String,
     /// On the screen.
     pub at: RectI,
+    /// Only there to be read, such as "Not responding".
+    pub note: bool,
 }
 
 struct Shown {
@@ -39,6 +51,8 @@ struct Shown {
     kind: Kind,
     items: Vec<Item>,
     focus: Option<i32>,
+    /// The key whose menu is open.
+    open: Option<i32>,
 }
 
 type Shared = Arc<Mutex<Shown>>;
@@ -59,7 +73,8 @@ const PROPERTY: PCWSTR = w!("FrameAccess");
 
 impl Access {
     pub fn new(window: HWND, kind: Kind, to: Sender) -> Result<Self> {
-        let shown = Arc::new(Mutex::new(Shown { window: window.0 as isize, kind, items: vec![], focus: None }));
+        let shown =
+            Arc::new(Mutex::new(Shown { window: window.0 as isize, kind, items: vec![], focus: None, open: None }));
         let root: IRawElementProviderSimple = Root { shown: shown.clone(), to }.into();
         // SAFETY: the property holds a plain pointer. `root` stays alive until `drop` has removed it.
         unsafe { SetPropW(window, PROPERTY, Some(HANDLE(root.as_raw())))? };
@@ -96,6 +111,28 @@ impl Access {
             if let Err(e) = told {
                 tracing::info!("a screen reader was not told: {e}");
             }
+        }
+    }
+}
+
+impl Access {
+    /// Notes which key has its menu open.
+    pub fn set_open(&self, key: Option<i32>) {
+        look(&self.shown).open = key;
+    }
+
+    /// Tells that this menu has opened or closed.
+    pub fn tell_menu(&self, open: bool) {
+        let event = if open { UIA_MenuOpenedEventId } else { UIA_MenuClosedEventId };
+        // SAFETY: plain calls, without the lock.
+        let told = unsafe {
+            if !UiaClientsAreListening().as_bool() {
+                return;
+            }
+            UiaRaiseAutomationEvent(&self.root, event)
+        };
+        if let Err(e) = told {
+            tracing::info!("a screen reader was not told: {e}");
         }
     }
 }
@@ -144,7 +181,7 @@ struct Root {
     to: Sender,
 }
 
-#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IInvokeProvider)]
+#[implement(IRawElementProviderSimple, IRawElementProviderFragment, IInvokeProvider, IExpandCollapseProvider)]
 struct Part {
     shown: Shared,
     to: Sender,
@@ -239,6 +276,14 @@ impl Part {
         look(&self.shown).items.iter().find(|i| i.id == self.id).cloned().ok_or_else(gone)
     }
 
+    /// Hands a wish on to Frame. It is carried out soon, not before this returns.
+    fn ask(&self, ask: Ask) -> Result<()> {
+        self.item()?;
+        let kind = look(&self.shown).kind;
+        self.to.send(Event::Reader { kind, id: self.id, ask });
+        Ok(())
+    }
+
     fn root(&self) -> Root {
         Root { shown: self.shown.clone(), to: self.to }
     }
@@ -250,7 +295,12 @@ impl IRawElementProviderSimple_Impl for Part_Impl {
     }
 
     fn GetPatternProvider(&self, id: UIA_PATTERN_ID) -> Result<IUnknown> {
-        if id == UIA_InvokePatternId { self.to_interface::<IInvokeProvider>().cast() } else { none() }
+        let (item, kind) = (self.item()?, look(&self.shown).kind);
+        match id {
+            UIA_InvokePatternId if !item.note => self.to_interface::<IInvokeProvider>().cast(),
+            UIA_ExpandCollapsePatternId if kind == Kind::Bar => self.to_interface::<IExpandCollapseProvider>().cast(),
+            _ => none(),
+        }
     }
 
     fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> Result<VARIANT> {
@@ -262,11 +312,13 @@ impl IRawElementProviderSimple_Impl for Part_Impl {
         Ok(match id {
             UIA_ControlTypePropertyId => VARIANT::from(match kind {
                 Kind::Bar => UIA_ButtonControlTypeId.0,
+                Kind::Menu if item.note => UIA_TextControlTypeId.0,
                 Kind::Menu => UIA_MenuItemControlTypeId.0,
             }),
             UIA_NamePropertyId => VARIANT::from(item.name.as_str()),
             UIA_AutomationIdPropertyId => VARIANT::from(self.id.to_string().as_str()),
-            UIA_IsKeyboardFocusablePropertyId | UIA_IsEnabledPropertyId => VARIANT::from(true),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(!item.note),
+            UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(focus == Some(self.id)),
             _ => VARIANT::default(),
         })
@@ -320,7 +372,7 @@ impl IRawElementProviderFragment_Impl for Part_Impl {
     }
 
     fn SetFocus(&self) -> Result<()> {
-        Ok(())
+        self.ask(Ask::Focus)
     }
 
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
@@ -330,9 +382,21 @@ impl IRawElementProviderFragment_Impl for Part_Impl {
 
 impl IInvokeProvider_Impl for Part_Impl {
     fn Invoke(&self) -> Result<()> {
-        self.item()?;
-        let kind = look(&self.shown).kind;
-        self.to.send(Event::Invoke { kind, id: self.id });
-        Ok(())
+        self.ask(Ask::Invoke)
+    }
+}
+
+impl IExpandCollapseProvider_Impl for Part_Impl {
+    fn Expand(&self) -> Result<()> {
+        self.ask(Ask::Expand)
+    }
+
+    fn Collapse(&self) -> Result<()> {
+        self.ask(Ask::Collapse)
+    }
+
+    fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
+        let open = look(&self.shown).open == Some(self.id);
+        Ok(if open { ExpandCollapseState_Expanded } else { ExpandCollapseState_Collapsed })
     }
 }

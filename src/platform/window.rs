@@ -62,10 +62,16 @@ pub enum Mouse {
 }
 
 /// What a key means on the bar.
-fn press(w: WPARAM) -> Option<Press> {
+///
+/// A key that is held down repeats, and by then the keyboard may have moved on. So only a fresh Enter counts.
+fn press(w: WPARAM, l: LPARAM, with_alt: bool) -> Option<Press> {
+    let key = VIRTUAL_KEY(w.0 as u16);
+    if (with_alt && key != VK_F10) || (is_repeat(l) && matches!(key, VK_RETURN | VK_SPACE)) {
+        return None;
+    }
     // SAFETY: no preconditions. The state is the one at the time of this message.
     let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
-    Some(match VIRTUAL_KEY(w.0 as u16) {
+    Some(match key {
         VK_LEFT => Press::Left,
         VK_RIGHT => Press::Right,
         VK_TAB => {
@@ -90,6 +96,11 @@ fn press(w: WPARAM) -> Option<Press> {
         VK_ESCAPE => Press::Escape,
         _ => return None,
     })
+}
+
+/// Whether a key press is the repeat of one that is held down.
+pub fn is_repeat(l: LPARAM) -> bool {
+    l.0 & (1 << 30) != 0
 }
 
 /// Makes Alt + B reach the bar from anywhere.
@@ -172,7 +183,11 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             return access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
         }
         WM_HOTKEY => Sender::new(h).send(Event::Hotkey),
-        WM_KEYDOWN | WM_SYSKEYDOWN => match press(w) {
+        // Alt + F4 is meant for the app the person was in, and must not take the whole bar away. The window menu and
+        // the menu mode after Alt or F10 have nothing to show here.
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_CLOSE => Sender::new(h).send(Event::Press(Press::Escape)),
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => {}
+        WM_KEYDOWN | WM_SYSKEYDOWN => match press(w, l, m == WM_SYSKEYDOWN) {
             Some(p) => Sender::new(h).send(Event::Press(p)),
             // Others keep their usual meaning, such as Alt + F4 and the keys of Windows itself.
             // SAFETY: forwards exactly what Windows passed in.
