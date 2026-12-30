@@ -87,7 +87,8 @@ function Click-Form($f) {
   [W]::Go($x, $y); [W]::Down(); [W]::Up(); [Windows.Forms.Application]::DoEvents()
   [W]::Under($f.Handle, [IntPtr](-2))
 }
-function Set-Config([string]$Text) { [IO.File]::WriteAllText("$env:FRAME_HOME\config.toml", $Text) }
+# Answers the question about Alt + Space too, unless the script does so itself.
+function Set-Config([string]$Text) { if ($Text -match 'hide_windows_taskbar' -and $Text -notmatch 'alt_space') { $Text = "alt_space = false`n$Text" }; [IO.File]::WriteAllText("$env:FRAME_HOME\config.toml", $Text) }
 function Get-Bar { [W]::FindWindowW('FrameBar', [NullString]::Value) }
 function Get-Log { if (Test-Path "$env:FRAME_HOME\frame.log") { Get-Content "$env:FRAME_HOME\frame.log" } else { @() } }
 function Start-Frame([string[]]$With = @()) {

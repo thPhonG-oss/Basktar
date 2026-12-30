@@ -109,10 +109,27 @@ pub fn take_hotkey(bar: HWND) -> Result<()> {
     unsafe { RegisterHotKey(Some(bar), 1, MOD_ALT | MOD_NOREPEAT, u32::from(b'B')) }
 }
 
+const LAUNCHER_KEY: i32 = 2;
+
+/// Makes Alt + Space open the launcher. Windows itself uses it for the menu of a window.
+pub fn take_launcher_hotkey(bar: HWND) -> Result<()> {
+    // SAFETY: as in `take_hotkey`.
+    unsafe { RegisterHotKey(Some(bar), LAUNCHER_KEY, MOD_ALT | MOD_NOREPEAT, u32::from(VK_SPACE.0)) }
+}
+
 /// Gives one of our own windows the keyboard. Windows allows that right after a hotkey or a click of ours.
 pub fn take_keyboard(window: HWND) -> bool {
     // SAFETY: our own window.
     unsafe { SetForegroundWindow(window) }.as_bool()
+}
+
+/// While the keyboard is ours, stops programs from putting their windows in front. A click or Alt + Tab still does.
+pub fn keep_others_back(on: bool) {
+    // SAFETY: no preconditions. Windows lifts the lock by itself as soon as the person switches windows.
+    if let Err(e) = unsafe { LockSetForegroundWindow(if on { LSFW_LOCK } else { LSFW_UNLOCK }) } {
+        // Unlocking is refused when another window has come to the front, which has lifted the lock already.
+        tracing::debug!("the lock on the front window was not changed: {e}");
+    }
 }
 
 /// Asks for a WM_MOUSELEAVE.
@@ -182,6 +199,7 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             // SAFETY: forwards exactly what Windows passed in.
             return access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
         }
+        WM_HOTKEY if w.0 == LAUNCHER_KEY as usize => Sender::new(h).send(Event::LauncherHotkey),
         WM_HOTKEY => Sender::new(h).send(Event::Hotkey),
         // Alt + F4 is meant for the app the person was in, and must not take the whole bar away. The window menu and
         // the menu mode after Alt or F10 have nothing to show here.

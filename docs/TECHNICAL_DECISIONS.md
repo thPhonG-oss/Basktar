@@ -137,7 +137,21 @@ Still untested: full-screen apps, the Windows key with Frame running, unplugging
 
 ## TD-8: System tray
 
-**Status: open, Phase 3.** There is no public way to list other apps' tray icons; `Shell_NotifyIcon` only manages your own. Projects that do it create a hidden window posing as the system tray and intercept messages. That is undocumented and could disturb the real taskbar, so it needs an isolated spike and explicit approval. Honest fallback: a button that opens the Windows tray overflow.
+**Status: open, needs the owner's decision before Phase 3c.** There is no public way to list other apps' tray icons; `Shell_NotifyIcon` only manages your own.
+
+What Windows 11 offers, looked at on 2026-12-30:
+
+- The registry key `HKCU\Control Panel\NotifyIconSettings` holds a picture and the program file of every tray icon that ever appeared (70 on this PC). Undocumented. It does not say which are there now, and gives no way to click them.
+- While the Windows taskbar shows, its tray buttons can be found and pressed through UI Automation. While it hides itself, as it does when Frame runs, they are not there.
+- The flyout with the hidden icons is a real window of Windows and does everything. Whether Frame can open it while the taskbar hides itself is not known yet. The first attempt with `Win + B` was inconclusive.
+
+Options: open the real flyout from Frame's arrow (honest, and all functions work, but it looks like Windows); draw our own panel from the registry (looks right, but can only do part of what an icon does); pose as the tray and intercept its messages, as some projects do (undocumented, and could disturb the real taskbar).
+
+## TD-10: Text input in the launcher
+
+**Status: decided 2026-12-30.** An edit control of Windows that is never shown holds the text and has the focus; Frame draws what is in it. Tested in a throwaway program: it takes typing, accented letters, deletion and caret keys although it is invisible and its window has no bitmap. Input methods such as UniKey see an ordinary edit control.
+
+Rejected: a visible edit control, because it cannot be drawn on a composition window without a bitmap and would not match the design; Slint for this one window, because it would add a second way of drawing for a single text field; handling characters ourselves, because it would get input methods wrong.
 
 ## Sources
 

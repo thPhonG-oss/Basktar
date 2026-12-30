@@ -52,6 +52,9 @@ pub enum Action {
 pub struct KeyId(usize);
 
 impl KeyId {
+    /// The key that opens the launcher. It is on the bar, but no app.
+    pub const SEARCH: Self = Self(usize::MAX);
+
     pub fn number(self) -> i32 {
         self.0 as i32
     }
@@ -216,6 +219,12 @@ impl Apps {
         let before = self.list.len();
         self.list.retain(|a| !a.is_empty());
         self.list.len() < before
+    }
+
+    /// The key of the app with this identity.
+    pub fn find(&self, identity: &str) -> Option<KeyId> {
+        let identity = identity.to_lowercase();
+        self.list.iter().find(|a| a.ids.contains(&identity)).map(|a| a.key.id)
     }
 
     pub fn is_pinned(&self, id: KeyId) -> bool {
@@ -534,6 +543,16 @@ mod tests {
         let id = a.keys().next().unwrap().id;
         use crate::model::menu::WindowState::*;
         assert_eq!(a.windows_of(id), [(WindowId(2), Front), (WindowId(1), Open), (WindowId(3), Minimized)]);
+    }
+
+    #[test]
+    fn apps_are_found_by_what_they_are_known_by() {
+        let mut a = bar();
+        open(&mut a, 1, &["308046B0AF4A39CB", r"C:\Other\firefox.exe"]);
+        assert_eq!(a.find("308046b0af4a39cb"), a.keys().nth(4).map(|k| k.id));
+        assert_eq!(a.find(&TERMINAL.to_uppercase()), a.keys().nth(3).map(|k| k.id));
+        assert_eq!(a.find("nobody"), None);
+        assert!(a.keys().all(|k| k.id != KeyId::SEARCH));
     }
 
     #[test]

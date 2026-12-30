@@ -1,6 +1,9 @@
 //! Where everything goes, in physical pixels relative to the bar's window.
 use crate::{
-    model::menu::{Menu, Row},
+    model::{
+        menu::{Menu, Row},
+        search::{COLUMNS, MOST},
+    },
     ui::tokens::*,
 };
 
@@ -158,6 +161,73 @@ impl PopupLayout {
     }
 }
 
+/// The launcher. Its window reaches from its top down to the foot of the bar, behind the keys.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LauncherLayout {
+    pub scale: f32,
+    /// Its window, relative to the bar's window.
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub joint: i32,
+    /// The rest is relative to its own window.
+    pub body: RectI,
+    /// How wide an app is, also while there are none.
+    pub cell_w: i32,
+    pub cells: Vec<RectI>,
+    pub field: RectI,
+}
+
+impl LauncherLayout {
+    pub fn new(bar: &Layout, monitor_w: i32, results: usize) -> Self {
+        let px = |v: f32| (v * bar.scale).round() as i32;
+        let w = bar.body.w.max(px(LAUNCHER_W)).min(monitor_w - px(SCREEN_MARGIN));
+        let (joint, above) = (bar.joint, px(LAUNCHER_H));
+        let body = RectI { x: joint, y: bar.pad, w, h: above + bar.body.h };
+        let (side, gap, cell_h) = (px(LAUNCHER_SIDE), px(CELL_GAP), px(CELL_H));
+        let (left, inner) = (body.x + side, w - 2 * side);
+        let columns = COLUMNS as i32;
+        let cell_w = (inner - (columns - 1) * gap) / columns;
+        let results = results.min(MOST) as i32;
+        // A single row stands on the field, not under the ceiling.
+        let first = if results > columns { 0 } else { 1 };
+        let cell = |i: i32| RectI {
+            x: left + i % columns * (cell_w + gap),
+            y: body.y + px(LAUNCHER_TOP) + (first + i / columns) * (cell_h + gap),
+            w: cell_w,
+            h: cell_h,
+        };
+        let field_h = px(FIELD_H);
+        Self {
+            scale: bar.scale,
+            x: bar.body.x + (bar.body.w - w) / 2 - joint,
+            y: -above,
+            w: w + 2 * joint,
+            h: above + bar.h,
+            joint,
+            cell_w,
+            cells: (0..results).map(cell).collect(),
+            field: RectI { x: left, y: body.y + above - px(LAUNCHER_BOTTOM) - field_h, w: inner, h: field_h },
+            body,
+        }
+    }
+
+    pub fn cell_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.cells.iter().position(|c| c.contains(x, y))
+    }
+
+    /// The size of an icon, also while no app is found.
+    pub fn icon_px(&self) -> i32 {
+        (CELL_ICON * self.scale).round() as i32
+    }
+
+    pub fn icon(&self, cell: usize) -> RectI {
+        let (c, size) = (self.cells[cell], self.icon_px());
+        RectI { x: c.x + (c.w - size) / 2, y: c.y + (CELL_TOP * self.scale).round() as i32, w: size, h: size }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +273,38 @@ mod tests {
 
     fn menu() -> crate::model::menu::Menu {
         crate::model::menu::Menu::app(true, 3, false) // item, item, line, item
+    }
+
+    #[test]
+    fn the_launcher_is_as_wide_as_a_long_bar() {
+        let bar = at_100(12); // body 830
+        let l = LauncherLayout::new(&bar, 1920, 12);
+        assert_eq!((l.body.w, l.x, l.w), (bar.body.w, 0, bar.w));
+        assert_eq!((l.y, l.h), (-308, 308 + bar.h), "it reaches down to the foot of the bar");
+        assert_eq!(l.cells.len(), 12);
+        assert_eq!(l.cells[0], RectI { x: 22 + 24, y: 1 + 22, w: (830 - 48 - 20) / 6, h: 104 });
+        assert_eq!((l.cells[1].x - l.cells[0].x - l.cells[0].w, l.cells[6].y - l.cells[0].y), (4, 108));
+        assert_eq!(l.field, RectI { x: 46, y: 1 + 308 - 60, w: 782, h: 50 });
+        assert_eq!(l.icon(0), RectI { x: 46 + (127 - 52) / 2, y: 23 + 14, w: 52, h: 52 });
+    }
+
+    #[test]
+    fn over_a_short_bar_it_is_wider_than_the_bar() {
+        for (bar, wide) in [(at_100(3), 640), (at_125(3), 800)] {
+            let l = LauncherLayout::new(&bar, 1920, 12);
+            assert_eq!(l.body.w, wide);
+            assert!((l.x + l.w / 2 - bar.w / 2).abs() <= 1, "in the middle of the bar");
+        }
+        assert!(LauncherLayout::new(&at_100(3), 600, 12).body.w <= 552, "but never wider than the screen");
+    }
+
+    #[test]
+    fn a_single_row_of_results_stands_on_the_field() {
+        let bar = at_100(12);
+        let (one, two) = (LauncherLayout::new(&bar, 1920, 4), LauncherLayout::new(&bar, 1920, 12));
+        assert_eq!((one.cells.len(), one.cells[0].y), (4, two.cells[6].y));
+        assert_eq!(two.cell_at(two.cells[7].x, two.cells[7].y), Some(7));
+        assert_eq!(two.cell_at(two.cells[7].x - 1, two.cells[7].y), None);
     }
 
     #[test]
@@ -266,5 +368,12 @@ mod tests {
             (l.key_at(116, 7), l.key_at(163, 50), l.key_at(164, 20), l.key_at(116, 6)),
             (Some(0), Some(0), None, None)
         );
+    }
+
+    #[test]
+    fn the_launcher_knows_the_size_of_an_app_before_any_is_found() {
+        let bar = Layout::new(1920, 1.25, crate::ui::tokens::metrics(Default::default(), 1080.0), 6);
+        let (none, some) = (LauncherLayout::new(&bar, 1920, 0), LauncherLayout::new(&bar, 1920, 3));
+        assert!(none.cells.is_empty() && none.cell_w == some.cells[0].w && none.cell_w > 100);
     }
 }

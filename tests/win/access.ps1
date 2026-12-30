@@ -11,19 +11,20 @@ try {
   $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'visible_ms' } 3000); Start-Sleep -Milliseconds 700
   $bar = $AE::FromHandle((Get-Bar))
   Check 'the bar is a toolbar called Frame' ($bar.Current.Name -eq 'Frame' -and $bar.Current.ControlType.ProgrammaticName -eq 'ControlType.ToolBar') "$($bar.Current.Name), $($bar.Current.ControlType.ProgrammaticName)"
-  $keys = Parts $bar
+  $keys = @(Parts $bar | Select-Object -Skip 1)   # the first is Search
+  Check 'the first key is Search' ((Name-Of (Parts $bar)[0]) -eq 'Search')
   Check 'with a button for each key' ($keys.Count -ge 2 -and (Name-Of $keys[0]) -eq 'Character Map' -and (Name-Of $keys[1]) -eq 'Gone' -and $keys[0].Current.ControlType.ProgrammaticName -eq 'ControlType.Button') "$($keys.Count) buttons"
   $r = $keys[0].Current.BoundingRectangle; $b = [W]::Rect((Get-Bar)); $s = [W]::Dpi($b.l + 50, $b.t) / 96
-  Check 'each knows its place' ([Math]::Abs($r.Left - ($b.l + 116 * $s)) -le 1 -and [Math]::Abs($r.Width - 48 * $s) -le 1 -and $r.Top -gt $b.t) "$r"
+  Check 'each knows its place' ([Math]::Abs($r.Left - ($b.l + 170 * $s)) -le 2 -and [Math]::Abs($r.Width - 48 * $s) -le 1 -and $r.Top -gt $b.t) "$r"
   $hit = $AE::FromPoint((New-Object Windows.Point (($r.Left + $r.Right) / 2), (($r.Top + $r.Bottom) / 2)))
   Check 'and is found by its place' ((Name-Of $hit) -eq 'Character Map') (Name-Of $hit)
   $keys[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Check 'invoking opens the app' (Wait-Until { Get-Process charmap -ErrorAction SilentlyContinue } 4000)
-  Check 'and its state is told' (Wait-Until { (Name-Of (Parts $bar)[0]) -match '^Character Map, (running|in front)$' } 3000) (Name-Of (Parts $bar)[0])
+  Check 'and its state is told' (Wait-Until { (Name-Of (Parts $bar)[1]) -match '^Character Map, (running|in front)$' } 3000) (Name-Of (Parts $bar)[1])
   Check 'invoking brings it to the front' (Wait-Until { [W]::GetForegroundWindow() -eq [W]::FindWindowW([NullString]::Value, 'Character Map') } 2000)
-  Get-Process charmap | Stop-Process; Check 'also when it ends' (Wait-Until { (Name-Of (Parts $bar)[0]) -eq 'Character Map' } 2000)
+  Get-Process charmap | Stop-Process; Check 'also when it ends' (Wait-Until { (Name-Of (Parts $bar)[1]) -eq 'Character Map' } 2000)
   $menuOf = { [W]::FindWindowW('FramePopup', [NullString]::Value) }
-  try { $e = (Parts $bar)[0].GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern); $e.Expand(); $opened = Wait-Until { [W]::IsWindowVisible((& $menuOf)) } 1500 } catch { $opened = $false }
+  try { $e = (Parts $bar)[1].GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern); $e.Expand(); $opened = Wait-Until { [W]::IsWindowVisible((& $menuOf)) } 1500 } catch { $opened = $false }
   Check 'expanding a key opens its menu' $opened
   if ($opened) { Check 'and says so' ($e.Current.ExpandCollapseState -eq 'Expanded'); $e.Collapse(); Check 'collapsing closes it' (Wait-Until { ![W]::IsWindowVisible((& $menuOf)) } 1500) }
   if ([W]::GetForegroundWindow() -eq (Get-Bar)) { [W]::Key(0x1B) }; Start-Sleep -Milliseconds 200

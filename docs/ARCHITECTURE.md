@@ -23,7 +23,7 @@ src/
   config.rs      load, validate and save settings
 ```
 
-Modules, not crates. `model` can become a crate if it ever needs to be compiled without the rest; until then a boundary that code review can see is enough. Launcher, quick panel and monitoring get modules when their phase starts.
+Modules, not crates. `model` can become a crate if it ever needs to be compiled without the rest; until then a boundary that code review can see is enough. The launcher is `app/launcher.rs` with `model/search.rs`, `platform/installed.rs`, `platform/typing.rs` and `ui/scene/launcher.rs`. Quick panel and monitoring get modules when their phase starts.
 
 ## Rules
 
@@ -99,9 +99,20 @@ When a foreground event arrives, `GetForegroundWindow` can still name the previo
 
 `WS_POPUP` with `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, `WS_EX_TOPMOST` and `WS_EX_NOREDIRECTIONBITMAP`. The last one skips the normal window bitmap, so only composition draws.
 
-One window per monitor for the bar, plus an invisible 2 px strip on the bottom edge (TD-7). In Phase 1 the window is just the bar, with a region that follows its shape. When panels arrive in Phase 3 it becomes as tall as the open launcher; an animated clip decides how much shows, and the region keeps the hidden part from taking clicks.
+One window per monitor for the bar, plus an invisible 2 px strip on the bottom edge (TD-7). In Phase 1 the window is just the bar, with a region that follows its shape. Panels are windows of their own, so that the bar never has to take the focus for them.
 
 The bar, from back to front: black, keys, light under running apps, one sliding light, icons, text. DWM composes and animates it. Our process only wakes to change a property.
+
+## Launcher
+
+A second window behind the bar's keys, from the top of the panel down to the screen edge. Its region leaves out the solid part of the bar, so the keys stay usable, but covers the bar's hairline, so that the two read as one shape. It opens with one animated clip that starts as the bar and ends as the panel. DWM runs that; the finished picture takes over at the end.
+
+- **Apps** come from the shell folder `AppsFolder`, which is what Start shows. Asking takes most of a second, so the last list is kept in `data\apps.tsv` and shown at once, while a worker asks again. Links to web pages and shortcuts whose program is gone are left out.
+- **Which app runs:** an entry matches a key of the bar by its ID, then by its program file. The second only counts for shortcuts without arguments, because several apps may share a program.
+- **Typing** goes to an invisible Windows edit control (TD-10). Its messages say only that something changed, never what, so typed text cannot reach the log.
+- **The keyboard comes first:** the window takes it before anything is measured or drawn, within about a millisecond, so quick letters do not land in the window from before. If Windows refuses, the launcher does not open. While it is open, `LockSetForegroundWindow` keeps an app that is still starting from taking the keyboard; a click or Alt + Tab lifts that.
+- **Icons** are kept on disk for a week before the shell is asked again. Each question makes the shell's own icon cache grow inside our process, and nothing gives that back.
+- **Between uses** the window stays, hidden. The scene and the large icons are released.
 
 ## Menus and names
 

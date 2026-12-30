@@ -20,6 +20,16 @@ pub struct Line {
     pub h: i32,
 }
 
+impl Line {
+    /// Where the text is after this many UTF-16 units, from its start.
+    pub fn x_after(&self, units: usize) -> Result<i32> {
+        let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        // SAFETY: out parameters only. A place beyond the end counts as the end.
+        unsafe { self.layout.HitTestTextPosition(units as u32, false, &mut x, &mut y, &mut m)? };
+        Ok(x.round() as i32)
+    }
+}
+
 impl Type {
     pub fn new() -> Result<Self> {
         // SAFETY: plain object creation.
@@ -122,6 +132,15 @@ mod tests {
         let t = Type::new().unwrap();
         let w = |weight| t.line("Notepad Notepad Notepad", 14.0, weight, 0.0, None).unwrap().w;
         assert!(w(600.0) > w(400.0), "{} {}", w(600.0), w(400.0));
+    }
+
+    #[test]
+    fn the_caret_stands_where_the_letters_end() {
+        let t = Type::new().unwrap();
+        let line = t.line("Ghi chú ", 17.0, 400.0, 0.0, None).unwrap();
+        let x: Vec<i32> = (0..=8).map(|i| line.x_after(i).unwrap()).collect();
+        assert!(x[0] == 0 && x.windows(2).all(|w| w[0] < w[1]), "{x:?}");
+        assert!((x[8] - line.w).abs() <= 1, "a space at the end counts: {x:?}, {}", line.w);
     }
 
     #[test]

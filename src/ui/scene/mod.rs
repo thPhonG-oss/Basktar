@@ -1,10 +1,11 @@
 //! What is on screen, as a tree of composition visuals. DWM draws and animates it; we only change properties.
 pub mod gfx;
+pub mod launcher;
 pub mod popup;
 mod text;
 
 use crate::{
-    model::{apps::Light, pointer::Look},
+    model::{apps::Light, menu::Glyph, pointer::Look},
     ui::{
         layout::{Layout, RectI},
         raster::{self, Image},
@@ -170,6 +171,15 @@ impl Scene {
         let v = g.sprite(&g.image(&Image { w: k.icon_at.w, h: k.icon_at.h, px: bits })?, k.icon_at.w, k.icon_at.h)?;
         v.SetOffset(at(k.icon_at.x, k.icon_at.y))?;
         v.SetOpacity(if k.dimmed { MISSING } else { 1.0 })?;
+        k.replace_icon(v)
+    }
+
+    /// A sign instead of an icon.
+    pub fn set_glyph(&mut self, g: &Gfx, key: usize, glyph: Glyph) -> Result<()> {
+        let i = raster::glyph(glyph, self.scale, WHITE);
+        let k = &mut self.keys[key];
+        let v = g.sprite(&g.image(&i)?, i.w, i.h)?;
+        v.SetOffset(at(k.icon_at.x + (k.icon_at.w - i.w) / 2, k.icon_at.y + (k.icon_at.h - i.h) / 2))?;
         k.replace_icon(v)
     }
 

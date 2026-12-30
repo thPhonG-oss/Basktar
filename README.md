@@ -4,7 +4,7 @@ A black taskbar of backlit keys for Windows 11, written in Rust. It sits on the 
 
 ![The design, drawn natively on Windows](docs/design/frame-native.png)
 
-**State:** early. The bar shows pinned and running apps, with a light under those that run and a ring around the one in front. A click opens, raises or minimizes; an app with several windows shows a list. A right click opens a menu to pin, close or, if it hangs, end an app. It tells the time and battery, reserves its own space, and shares the edge with the Windows taskbar. `Alt + B` brings the keyboard to the bar: arrows move, Enter opens, `Shift + F10` shows the menu, Esc leaves. Screen readers can read and use it. The picture above is the design prototype, which shows more than that.
+**State:** early. The first key, or `Alt + Space` if you allow it, opens a launcher: type a few letters, with or without accents, and press Enter. The bar shows pinned and running apps, with a light under those that run and a ring around the one in front. A click opens, raises or minimizes; an app with several windows shows a list. A right click opens a menu to pin, close or, if it hangs, end an app. It tells the time and battery, reserves its own space, and shares the edge with the Windows taskbar. `Alt + B` brings the keyboard to the bar: arrows move, Enter opens, `Shift + F10` shows the menu, Esc leaves. Screen readers can read and use it. The picture above is the design prototype, which shows more than that.
 
 ## Run
 
@@ -20,7 +20,7 @@ To quit:
 cargo run --release -- --quit
 ```
 
-The first run asks whether the Windows taskbar should hide itself while Frame runs. Frame puts the setting back when it quits. If Frame is ever killed, the taskbar still comes up with the Windows key, and the next run of Frame restores the setting when it quits.
+The first run asks two things: whether the Windows taskbar should hide itself while Frame runs, and whether `Alt + Space` may open the launcher. Frame puts the taskbar setting back when it quits. If Frame is ever killed, the taskbar still comes up with the Windows key, and the next run of Frame restores the setting when it quits.
 
 ## Settings
 
@@ -31,6 +31,7 @@ monitor = "primary"           # or a monitor id from the log
 scene = "auto"                # sky, dune, tide, ember; auto follows Windows light and dark
 size = "auto"                 # compact, regular, large
 hide_windows_taskbar = true
+alt_space = true              # Alt + Space opens the launcher
 
 [[pinned]]
 name = "Firefox"

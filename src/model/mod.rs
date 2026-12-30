@@ -4,3 +4,4 @@ pub mod clock;
 pub mod focus;
 pub mod menu;
 pub mod pointer;
+pub mod search;

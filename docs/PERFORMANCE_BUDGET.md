@@ -72,6 +72,18 @@ Not measured: a true cold start after sign-in, and anything on battery.
 
 Scripts: `tests/win/bench.ps1`, `tests/win/latency.ps1`.
 
+## Phase 3a: the launcher
+
+| Metric | Budget | Result |
+| --- | --- | --- |
+| Alt + Space until the launcher has the keyboard, 8 times | next 2 frames | 0 to 1 ms, once 9 ms |
+| Private working set, launcher used 16 times and closed, icons kept on disk | 25 MB | 11.0 MB |
+| Commit, same | 40 MB | 16.5 MB |
+| Private working set, same, but every icon seen for the first time | 25 MB | **34.5 MB** |
+| Threads after use | 20 | 19, or 24 the first time |
+
+**Over budget the first time.** Drawing an icon makes the shell's own icon cache grow inside our process. It levels off at about 37 MB after some ten searches and stays until Frame restarts; asking the heaps to give memory back changes nothing. Later runs take the icons from our own files, asked again after a week, and stay at 11 MB. If this ever matters more, a short-lived helper process could draw the icons. That is not worth a second process yet, and it is well inside the brief's 80 MB.
+
 ## Frame spike
 
 Bar, launcher content, seven app icons in two sizes and text, on the 100% monitor. Seven launches, then 15 s idle.
@@ -107,7 +119,7 @@ The order flips between rounds, so **no cost was detectable above desktop noise*
 | The NVIDIA GPU is woken, draining the battery | Never create a default-adapter device; use WARP or the minimum-power adapter |
 | Title-change events flood the UI thread | Filter to tracked windows first; count events per minute in debug builds |
 | Icons and text grow surface memory | Load at the exact size needed; release when an app leaves the bar |
-| WARP too slow for the launcher's text and scrolling | Measure in Phase 3 before reusing it there |
+| Reading over a hundred shortcuts wakes the disk on every opening of the launcher | One worker, after the panel shows; the kept list answers first |
 | Animations run at 144 Hz | Short, only after user action, none looping |
 
 ## Method

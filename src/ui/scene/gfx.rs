@@ -1,5 +1,5 @@
 //! The drawing device, and pictures handed to the compositor.
-use super::text::Type;
+use super::text::{Line, Type};
 use crate::ui::{raster::Image, tokens::Rgb};
 use windows::{
     Graphics::{
@@ -143,8 +143,16 @@ impl Gfx {
 
     /// One line of text. See `Type::line` for the measures.
     pub fn text(&self, text: &str, style: TextStyle) -> Result<TextSurface> {
-        let TextStyle { size, weight, tracking, color: Rgb([r, g, b]), most } = style;
-        let line = self.text.line(text, size, weight, tracking, most)?;
+        self.draw_line(&self.text.line(text, style.size, style.weight, style.tracking, style.most)?, style.color)
+    }
+
+    /// Also tells how far from the start two places in the text are, counted in UTF-16 units.
+    pub fn text_with_marks(&self, text: &str, style: TextStyle, a: usize, b: usize) -> Result<(i32, i32, TextSurface)> {
+        let line = self.text.line(text, style.size, style.weight, style.tracking, style.most)?;
+        Ok((line.x_after(a)?, line.x_after(b)?, self.draw_line(&line, style.color)?))
+    }
+
+    fn draw_line(&self, line: &Line, Rgb([r, g, b]): Rgb) -> Result<TextSurface> {
         let brush = self.surface(line.w, line.h, |dc, at| {
             let color = [r, g, b].map(|c| f32::from(c) / 255.0);
             let color = D2D1_COLOR_F { r: color[0], g: color[1], b: color[2], a: 1.0 };

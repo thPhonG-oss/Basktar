@@ -27,9 +27,14 @@ pub enum Input {
 
 pub const NOTCH: i32 = WHEEL_DELTA as i32;
 
-const CLASS: PCWSTR = w!("FramePopup");
+/// Menus and lists of windows, or the launcher.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Which {
+    Menu,
+    Launcher,
+}
 
-extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+extern "system" fn popup_proc<const LAUNCHER: bool>(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let at = || (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
     let input = match m {
         // SAFETY: forwards exactly what Windows passed in.
@@ -65,6 +70,16 @@ extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
             _ => return LRESULT(0),
         },
         WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => return LRESULT(0),
+        // The text field inside does the typing.
+        WM_SETFOCUS if LAUNCHER => {
+            // SAFETY: our own windows, on their own thread. Without a child the focus stays here.
+            unsafe {
+                if let Ok(field) = GetWindow(h, GW_CHILD) {
+                    let _ = SetFocus(Some(field));
+                }
+            }
+            return LRESULT(0);
+        }
         WM_CLOSE => Input::Close,
         WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => Input::Lost,
         // SAFETY: forwards exactly what Windows passed in.
@@ -72,7 +87,7 @@ extern "system" fn popup_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT 
     };
     // SAFETY: reads the number stored by `create`.
     let listener = Sender::new(HWND(unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as _));
-    listener.send(Event::Popup(input));
+    listener.send(if LAUNCHER { Event::Launcher(input) } else { Event::Popup(input) });
     LRESULT(0)
 }
 
@@ -82,18 +97,22 @@ fn shift() -> bool {
 }
 
 /// Hidden until `open`.
-pub fn create(inst: HINSTANCE, listener: HWND) -> Result<HWND> {
+pub fn create(inst: HINSTANCE, listener: HWND, which: Which) -> Result<HWND> {
+    let (class, name, proc): (_, _, WNDPROC) = match which {
+        Which::Menu => (w!("FramePopup"), w!("Frame menu"), Some(popup_proc::<false>)),
+        Which::Launcher => (w!("FrameLauncher"), w!("Frame search"), Some(popup_proc::<true>)),
+    };
     // SAFETY: the class lasts as long as the process. The listener's handle is stored as a plain number.
     unsafe {
         RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(popup_proc),
+            lpfnWndProc: proc,
             hInstance: inst,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: CLASS,
+            lpszClassName: class,
             ..Default::default()
         });
         let style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
-        let h = CreateWindowExW(style, CLASS, w!("Frame menu"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
+        let h = CreateWindowExW(style, class, name, WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)?;
         SetWindowLongPtrW(h, GWLP_USERDATA, listener.0 as isize);
         Ok(h)
     }

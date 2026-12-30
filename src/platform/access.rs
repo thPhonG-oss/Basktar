@@ -22,6 +22,8 @@ use windows::{
 pub enum Kind {
     Bar,
     Menu,
+    /// What the launcher found.
+    Results,
 }
 
 /// What a screen reader wants done with an item.
@@ -212,8 +214,13 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
             UIA_ControlTypePropertyId => VARIANT::from(match kind {
                 Kind::Bar => UIA_ToolBarControlTypeId.0,
                 Kind::Menu => UIA_MenuControlTypeId.0,
+                Kind::Results => UIA_ListControlTypeId.0,
             }),
-            UIA_NamePropertyId => VARIANT::from(if kind == Kind::Bar { "Frame" } else { "Frame menu" }),
+            UIA_NamePropertyId => VARIANT::from(match kind {
+                Kind::Bar => "Frame",
+                Kind::Menu => "Frame menu",
+                Kind::Results => "Search",
+            }),
             _ => VARIANT::default(),
         })
     }
@@ -298,7 +305,12 @@ impl IRawElementProviderSimple_Impl for Part_Impl {
         let (item, kind) = (self.item()?, look(&self.shown).kind);
         match id {
             UIA_InvokePatternId if !item.note => self.to_interface::<IInvokeProvider>().cast(),
-            UIA_ExpandCollapsePatternId if kind == Kind::Bar => self.to_interface::<IExpandCollapseProvider>().cast(),
+            // The search key has no menu.
+            UIA_ExpandCollapsePatternId
+                if kind == Kind::Bar && item.id != crate::model::apps::KeyId::SEARCH.number() =>
+            {
+                self.to_interface::<IExpandCollapseProvider>().cast()
+            }
             _ => none(),
         }
     }
@@ -314,6 +326,7 @@ impl IRawElementProviderSimple_Impl for Part_Impl {
                 Kind::Bar => UIA_ButtonControlTypeId.0,
                 Kind::Menu if item.note => UIA_TextControlTypeId.0,
                 Kind::Menu => UIA_MenuItemControlTypeId.0,
+                Kind::Results => UIA_ListItemControlTypeId.0,
             }),
             UIA_NamePropertyId => VARIANT::from(item.name.as_str()),
             UIA_AutomationIdPropertyId => VARIANT::from(self.id.to_string().as_str()),

@@ -1,7 +1,7 @@
 //! Shapes drawn by formula into premultiplied BGRA pixels.
 use crate::model::menu::Glyph;
 use crate::ui::{
-    layout::{Layout, PopupLayout, RectI},
+    layout::{LauncherLayout, Layout, PopupLayout, RectI},
     tokens::*,
 };
 
@@ -122,6 +122,31 @@ pub fn dot(size: i32, Rgb([r, g, b]): Rgb) -> Image {
     draw(size, size, |x, y| [f32::from(r), f32::from(g), f32::from(b), cover((x - half).hypot(y - half) - half)])
 }
 
+/// The black corner between a panel and the screen edge, beside its foot.
+pub fn joint(size: i32, mirrored: bool) -> Image {
+    let r = size as f32;
+    draw(size, size, |x, y| {
+        let x = if mirrored { r - x } else { x };
+        [0.0, 0.0, 0.0, cover(r - x.hypot(y))]
+    })
+}
+
+/// The whole launcher: it stands on the screen edge, behind the bar.
+pub fn launcher(l: &LauncherLayout) -> Image {
+    standing(l.w, l.h, &l.body, l.joint, l.scale)
+}
+
+/// The visible part of `outer` as rectangles, without the solid part of `inner`, which lies at `at` in it.
+///
+/// The bar keeps its keys, while its hairline disappears under the launcher, so that the two become one shape.
+pub fn region_around(outer: &Image, inner: &Image, at: (i32, i32)) -> Vec<RectI> {
+    let solid = |x: i32, y: i32| {
+        let (x, y) = (x - at.0, y - at.1);
+        (0..inner.w).contains(&x) && (0..inner.h).contains(&y) && inner.at(x, y) == [0, 0, 0, 255]
+    };
+    region_where(outer.w, outer.h, |x, y| outer.at(x, y)[3] > 0 && !solid(x, y))
+}
+
 /// A plain shape in one colour, with superellipse corners.
 pub fn plate(w: i32, h: i32, radius: f32, Rgb([r, g, b]): Rgb) -> Image {
     let (hw, hh) = (w as f32 / 2.0, h as f32 / 2.0);
@@ -140,6 +165,7 @@ fn line(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
 /// A glyph in a 20 by 20 box, drawn with a round pen 1.6 wide.
 pub fn glyph(which: Glyph, scale: f32, Rgb([r, g, b]): Rgb) -> Image {
     let strokes: &[&[(f32, f32)]] = match which {
+        Glyph::Search => &[&[(12.8, 12.8), (17.2, 17.2)]],
         Glyph::Plus => &[&[(10.0, 3.6), (10.0, 16.4)], &[(3.6, 10.0), (16.4, 10.0)]],
         Glyph::Close => &[&[(5.0, 5.0), (15.0, 15.0)], &[(15.0, 5.0), (5.0, 15.0)]],
         Glyph::Pin => &[
@@ -151,7 +177,10 @@ pub fn glyph(which: Glyph, scale: f32, Rgb([r, g, b]): Rgb) -> Image {
     draw(size, size, |x, y| {
         let (x, y) = (x / scale, y / scale);
         let pairs = strokes.iter().flat_map(|s| s.windows(2));
-        let d = pairs.map(|p| line(x, y, p[0], p[1])).fold(f32::MAX, f32::min);
+        let mut d = pairs.map(|p| line(x, y, p[0], p[1])).fold(f32::MAX, f32::min);
+        if which == Glyph::Search {
+            d = d.min(((x - 8.6).hypot(y - 8.6) - 5.4).abs());
+        }
         [f32::from(r), f32::from(g), f32::from(b), cover((d - 0.8) * scale)]
     })
 }
@@ -250,24 +279,51 @@ pub fn battery(scale: f32, percent: u8) -> Image {
 
 /// The visible part as rectangles, for a window region.
 pub fn region(i: &Image) -> Vec<RectI> {
+    region_where(i.w, i.h, |x, y| i.at(x, y)[3] > 0)
+}
+
+fn region_where(w: i32, h: i32, is_in: impl Fn(i32, i32) -> bool) -> Vec<RectI> {
     let mut out: Vec<RectI> = vec![];
-    for y in 0..i.h {
-        let mut x = 0;
-        while x < i.w {
+    // Where the runs of the row above start in `out`. A run that repeats makes its rectangle taller.
+    let mut above = 0;
+    for y in 0..h {
+        let (row, mut x) = (out.len(), 0);
+        let mut grown = vec![];
+        while x < w {
             let start = x;
-            while x < i.w && i.at(x, y)[3] > 0 {
+            while x < w && is_in(x, y) {
                 x += 1;
             }
             if x > start {
-                match out.last_mut() {
-                    Some(r) if (r.x, r.w, r.y + r.h) == (start, x - start, y) => r.h += 1,
-                    _ => out.push(RectI { x: start, y, w: x - start, h: 1 }),
+                let same = |r: &RectI| (r.x, r.w, r.y + r.h) == (start, x - start, y);
+                match out[above..row].iter().position(same) {
+                    Some(i) => grown.push(above + i),
+                    None => out.push(RectI { x: start, y, w: x - start, h: 1 }),
                 }
             }
             x += 1;
         }
+        for i in &grown {
+            out[*i].h += 1;
+        }
+        above = grown.into_iter().min().unwrap_or(row);
     }
     out
+}
+
+/// Makes an icon that is drawn in black alone white, or it would be lost on black. Takes premultiplied pixels.
+pub fn lift_black_ink(px: &mut [u8]) {
+    let (mut solid, mut bright) = (0, 0);
+    for p in px.as_chunks::<4>().0.iter().filter(|p| p[3] > 128) {
+        solid += 1;
+        bright += usize::from(p[..3].iter().any(|c| u32::from(*c) * 255 / u32::from(p[3]) > 70));
+    }
+    // A square that is black all over is a ground, and has something else on it.
+    if solid > 0 && bright * 50 <= solid && solid * 10 < px.len() / 4 * 9 {
+        for p in px.as_chunks_mut::<4>().0 {
+            *p = [p[3]; 4];
+        }
+    }
 }
 
 /// Some shell icons come back with straight alpha. A colour brighter than its alpha proves it.
@@ -352,6 +408,28 @@ mod tests {
             }
         }
         assert!(rects.len() < 60, "{}", rects.len());
+    }
+
+    #[test]
+    fn the_launcher_leaves_the_bar_free_but_covers_its_hairline() {
+        let bar_l = five_keys();
+        let l = LauncherLayout::new(&bar_l, 1920, 12);
+        let (panel, bar) = (launcher(&l), bar(&bar_l));
+        let holes = region_around(&panel, &bar, (-l.x, -l.y));
+        let has = |x: i32, y: i32| holes.iter().any(|r| r.contains(x - l.x, y - l.y));
+        // In the bar's own coordinates: a key belongs to the bar, its hairline and all above it to the launcher.
+        assert!(!has(bar_l.keys[0].x + 5, bar_l.keys[0].y + 5));
+        assert!(has(bar_l.w / 2, 0) && has(bar_l.w / 2, -50));
+        assert!(!has(l.x - 5, 0) && !has(l.x + 2, -300), "nothing outside the shape");
+        assert_eq!(panel.at(l.w / 2, 0), [69; 4]);
+    }
+
+    #[test]
+    fn the_search_glyph_is_a_ring_with_a_handle() {
+        use crate::model::menu::Glyph;
+        let g = glyph(Glyph::Search, 5.0, WHITE);
+        // The ring is centred on 8.6 with a radius of 5.4; the handle ends at 17.2.
+        assert!(g.at(43, 43)[3] == 0 && g.at(43, 16)[3] > 200 && g.at(80, 80)[3] > 200);
     }
 
     #[test]
@@ -453,5 +531,22 @@ mod tests {
         assert_eq!(a, [100, 50, 25, 128]);
         premultiply(&mut a);
         assert_eq!(a, [100, 50, 25, 128]);
+    }
+
+    #[test]
+    fn only_an_icon_in_black_alone_turns_white() {
+        let icon = |ink: [u8; 4], other: [u8; 4]| [[[0; 4]; 40], [ink; 40], [other; 40]].concat().concat();
+        let mut logo = icon([0, 0, 0, 255], [10, 10, 10, 130]);
+        lift_black_ink(&mut logo);
+        assert_eq!(logo, icon([255; 4], [130; 4]), "and its soft edges stay soft");
+        for keep in [icon([0, 0, 0, 255], [0, 90, 200, 255]), icon([20, 20, 20, 255], [250, 250, 250, 255])] {
+            let mut now = keep.clone();
+            lift_black_ink(&mut now);
+            assert_eq!(now, keep, "colours stay");
+        }
+        let mut full = [[0u8, 0, 0, 255]; 100].concat();
+        lift_black_ink(&mut full);
+        assert_eq!(full, [[0u8, 0, 0, 255]; 100].concat(), "so does a black square");
+        lift_black_ink(&mut [0; 40]);
     }
 }

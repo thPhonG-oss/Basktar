@@ -56,7 +56,11 @@ Exit criteria, as of 2026-12-30:
 
 ## Phase 3: desktop integration
 
-A bar per monitor, global shortcut, launcher, tray. Two decisions first: how to build the launcher's text input, and whether the tray is feasible (TD-8).
+Split in three. **3a, the launcher,** is built ([plan](superpowers/plans/2026-12-30-phase-3a-launcher.md)): the search key, `Alt + Space`, search over installed apps, last used apps first. **3b, a bar per monitor,** is next and needs a second monitor connected. **3c, the tray,** waits for a decision (TD-8).
+
+To try by hand in the launcher: Vietnamese with UniKey, which a script cannot imitate, and Narrator. Windows' accessibility interface reports the field as an edit called "Search apps" and reads its text; that was asked by hand, because the .NET library the scripts use gets it wrong.
+
+Left for later: Windows returns a blank page as the icon of an app whose program was being updated when it was first asked. The fault is in Windows' own icon cache, and Frame shows what it gets.
 
 ## Phase 4: quick panel
 

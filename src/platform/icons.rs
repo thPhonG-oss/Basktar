@@ -1,17 +1,33 @@
 //! App icons from the Windows shell. Slow (tens of milliseconds each), so they load on a worker and are cached.
-use crate::{app::Event, platform::window::Sender, ui::raster::premultiply};
+use crate::{
+    app::Event,
+    platform::window::Sender,
+    ui::raster::{lift_black_ink, premultiply},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 use windows::{
     Win32::{Foundation::*, Graphics::Gdi::*, Storage::EnhancedStorage::*, System::Com::*, UI::Shell::*},
     core::*,
 };
 
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// When to ask the shell although the cache has an answer.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Again {
+    /// For the few apps on the bar, whose names are wanted too.
+    Always,
+    /// For the many in the launcher. Each question leaves some of the shell's own cache in our memory for good.
+    Weekly,
+}
+
 /// Loads the icon of every app at `px` and sends each as `Event::Icon`: first what the cache holds, then what the
 /// shell says now, if that differs. A changed icon therefore corrects itself.
-pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, to: Sender) {
+pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, again: Again, to: Sender) {
     let work = move || {
         let send = |path: &String, result| to.send(Event::Icon { path: path.clone(), px, result });
         let cached: Vec<_> = paths.iter().map(|p| read_cached(&dir, p, px)).collect();
@@ -20,21 +36,27 @@ pub fn load(paths: Vec<String>, px: i32, dir: PathBuf, to: Sender) {
                 send(path, Ok(bits.clone()));
             }
         }
+        let is_due = |path: &String| again == Again::Always || !is_recent(&dir, path, px);
+        let due: Vec<_> = paths.iter().zip(&cached).filter(|(p, _)| is_due(p)).collect();
+        if due.is_empty() {
+            return;
+        }
         // SAFETY: paired with CoUninitialize below; every shell object is dropped before that.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        for (path, old) in paths.iter().zip(&cached) {
+        for (path, old) in due {
             match from_shell(path, px) {
-                Ok(bits) if old.as_ref() == Some(&bits) => {}
                 Ok(bits) => {
                     if let Err(e) = write_cached(&dir, path, px, &bits) {
                         tracing::warn!("icon of {path} not cached: {e}");
                     }
-                    send(path, Ok(bits));
+                    if old.as_ref() != Some(&bits) {
+                        send(path, Ok(bits));
+                    }
                 }
                 Err(e) => send(path, Err(e.message())),
             }
         }
-        for path in &paths {
+        for path in paths.iter().filter(|_| again == Again::Always) {
             if let Some(name) = name_of(path) {
                 to.send(Event::Name { path: path.clone(), name });
             }
@@ -74,6 +96,7 @@ fn from_shell(path: &str, px: i32) -> Result<Vec<u8>> {
         let _ = DeleteObject(bitmap.into());
         let (mut bits, w, h) = read?;
         premultiply(&mut bits);
+        lift_black_ink(&mut bits);
         if w > px || h > px {
             return Err(Error::new(E_UNEXPECTED, format!("the shell returned {w} x {h} for {px}")));
         }
@@ -126,6 +149,12 @@ fn cache_file(dir: &Path, path: &str, px: i32) -> PathBuf {
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     dir.join(format!("{hash:016x}-{px}.bgra"))
+}
+
+/// Whether the cache holds an answer from the last week.
+fn is_recent(dir: &Path, path: &str, px: i32) -> bool {
+    let written = fs::metadata(cache_file(dir, path, px)).and_then(|m| m.modified());
+    written.is_ok_and(|t| t.elapsed().is_ok_and(|e| e < WEEK))
 }
 
 pub fn read_cached(dir: &Path, path: &str, px: i32) -> Option<Vec<u8>> {
@@ -184,5 +213,18 @@ mod tests {
         assert_eq!(out.len(), 64);
         assert_eq!(&out[(4 + 1) * 4..][..4], &[9, 9, 9, 255]);
         assert_eq!(out.iter().filter(|v| **v > 0).count(), 4);
+    }
+
+    #[test]
+    fn an_answer_is_recent_for_a_week() {
+        let d = folder("recent");
+        assert!(!is_recent(&d, "a", 30), "nothing is there");
+        write_cached(&d, "a", 30, &vec![1; 3600]).unwrap();
+        assert!(is_recent(&d, "a", 30));
+        let file = fs::File::options().write(true).open(cache_file(&d, "a", 30)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - WEEK - Duration::from_secs(60)).unwrap();
+        drop(file);
+        assert!(!is_recent(&d, "a", 30));
+        fs::remove_dir_all(d).unwrap();
     }
 }

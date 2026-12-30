@@ -17,7 +17,7 @@ try {
   $forms[2].WindowState = 'Minimized'; Pump 200; Click-Form $forms[0]; Pump 200; $back.Show(); Click-Form $forms[0]; Pump 200
   $p = Start-Frame; [void](Wait-Until { (Get-Log) -match 'row ' } 4000); Pump 1200
   $row = ((Get-Log) -match 'row ')[-1] -replace '.*row \d+ \S+ (\S+).*', '$1'; $k = $row.IndexOf('A'); "state $row"
-  $r = [W]::Rect((Get-Bar)); $x = [int]($r.l + (116 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
+  $r = [W]::Rect((Get-Bar)); $x = [int]($r.l + (170 + 54 * $k + 24) * $s); $y = $r.b - [int](28 * $s)
   foreach ($what in 'menu', 'list') {
     [W]::Go($x, $y); Pump 100; if ([W]::At($x, $y) -ne 'FrameBar') { throw 'covered' }
     if ($what -eq 'menu') { [W]::RightDown(); [W]::RightUp() } else { [W]::Down(); [W]::Up() }
