@@ -110,6 +110,8 @@ A second window behind the bar's keys, from the top of the panel down to the scr
 - **Apps** come from the shell folder `AppsFolder`, which is what Start shows. Asking takes most of a second, so the last list is kept in `data\apps.tsv` and shown at once, while a worker asks again. Links to web pages and shortcuts whose program is gone are left out.
 - **Which app runs:** an entry matches a key of the bar by its ID, then by its program file. The second only counts for shortcuts without arguments, because several apps may share a program.
 - **Typing** goes to an invisible Windows edit control (TD-10). Its messages say only that something changed, never what, so typed text cannot reach the log.
+- **The keyboard comes first:** the window takes it before anything is measured or drawn, within about a millisecond, so quick letters do not land in the window from before. If Windows refuses, the launcher does not open. While it is open, `LockSetForegroundWindow` keeps an app that is still starting from taking the keyboard; a click or Alt + Tab lifts that.
+- **Icons** are kept on disk for a week before the shell is asked again. Each question makes the shell's own icon cache grow inside our process, and nothing gives that back.
 - **Between uses** the window stays, hidden. The scene and the large icons are released.
 
 ## Menus and names
