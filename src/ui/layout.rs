@@ -42,10 +42,11 @@ pub struct Layout {
 
 impl Layout {
     /// Lays out as many of `keys` as fit. Each size is rounded once, so keys and gaps are all equal.
-    pub fn new(monitor_w: i32, scale: f32, m: Metrics, keys: usize) -> Self {
+    /// `groups` leaves room for the clock and the battery on the sides.
+    pub fn new(monitor_w: i32, scale: f32, m: Metrics, keys: usize, groups: bool) -> Self {
         let px = |v: f32| (v * scale).round() as i32;
         let (bar, key_w, key_h, gap, joint) = (px(m.bar), px(m.key_w), px(m.key_h), px(KEY_GAP), px(JOINT));
-        let side = px(SIDE_PADDING + SIDE_GROUP_MVP + SIDE_INNER);
+        let side = px(if groups { SIDE_PADDING + SIDE_GROUP_MVP + SIDE_INNER } else { SIDE_PADDING });
         let pad = (HAIRLINE * scale).ceil() as i32;
 
         let room = monitor_w - px(SCREEN_MARGIN) - 2 * side + gap;
@@ -234,10 +235,10 @@ mod tests {
     use crate::config::SizeChoice;
 
     fn at_100(keys: usize) -> Layout {
-        Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), keys)
+        Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), keys, true)
     }
     fn at_125(keys: usize) -> Layout {
-        Layout::new(1920, 1.25, metrics(SizeChoice::Auto, 864.0), keys)
+        Layout::new(1920, 1.25, metrics(SizeChoice::Auto, 864.0), keys, true)
     }
 
     #[test]
@@ -372,7 +373,7 @@ mod tests {
 
     #[test]
     fn the_launcher_knows_the_size_of_an_app_before_any_is_found() {
-        let bar = Layout::new(1920, 1.25, crate::ui::tokens::metrics(Default::default(), 1080.0), 6);
+        let bar = Layout::new(1920, 1.25, crate::ui::tokens::metrics(Default::default(), 1080.0), 6, true);
         let (none, some) = (LauncherLayout::new(&bar, 1920, 0), LauncherLayout::new(&bar, 1920, 3));
         assert!(none.cells.is_empty() && none.cell_w == some.cells[0].w && none.cell_w > 100);
     }

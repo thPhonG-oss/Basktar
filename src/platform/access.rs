@@ -286,8 +286,11 @@ impl Part {
     /// Hands a wish on to Frame. It is carried out soon, not before this returns.
     fn ask(&self, ask: Ask) -> Result<()> {
         self.item()?;
-        let kind = look(&self.shown).kind;
-        self.to.send(Event::Reader { kind, id: self.id, ask });
+        let (kind, from) = {
+            let s = look(&self.shown);
+            (s.kind, s.window)
+        };
+        self.to.send(Event::Reader { from, kind, id: self.id, ask });
         Ok(())
     }
 

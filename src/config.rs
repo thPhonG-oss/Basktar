@@ -41,6 +41,8 @@ pub struct Pin {
 pub struct Config {
     /// "primary", or a monitor id as listed in the log.
     pub monitor: String,
+    /// A bar on each monitor. The one above has the main bar.
+    pub every_monitor: bool,
     pub scene: SceneChoice,
     pub size: SizeChoice,
     /// Absent until the person has answered.
@@ -57,6 +59,7 @@ impl Default for Config {
         let pin = |name: &str, path: &str| Pin { name: name.into(), path: path.into() };
         Self {
             monitor: "primary".into(),
+            every_monitor: true,
             scene: SceneChoice::Auto,
             size: SizeChoice::Auto,
             hide_windows_taskbar: None,
@@ -244,6 +247,7 @@ mod tests {
         let d = folder("same");
         let c = Config {
             monitor: r"\\?\DISPLAY#X".into(),
+            every_monitor: false,
             scene: SceneChoice::Dune,
             size: SizeChoice::Large,
             hide_windows_taskbar: Some(true),

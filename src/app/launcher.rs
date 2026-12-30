@@ -82,7 +82,7 @@ impl App {
         if self.launcher.is_some() {
             return self.close_launcher(true);
         }
-        if self.full_screen.is_some() || self.view.is_none() {
+        if self.bars[0].full_screen.is_some() || self.bars[0].view.is_none() {
             return;
         }
         let back = self.menu_back();
@@ -113,15 +113,15 @@ impl App {
     }
 
     fn open_launcher(&mut self, back: Option<WindowId>) -> Result<()> {
-        let Some(v) = &self.view else { return Ok(()) };
+        let Some(v) = &self.bars[0].view else { return Ok(()) };
         let window = match self.launcher_parts.window {
             Some(w) => w,
-            None => popup::create(window::instance()?, self.bar, popup::Which::Launcher)?,
+            None => popup::create(window::instance()?, self.host, popup::Which::Launcher)?,
         };
         self.launcher_parts.window = Some(window);
         if self.launcher_parts.typing.is_none() {
-            self.launcher_parts.typing = Some(Typing::new(window::instance()?, window, self.bar)?);
-            self.launcher_parts.access = Access::new(window, Kind::Results, Sender::new(self.bar))
+            self.launcher_parts.typing = Some(Typing::new(window::instance()?, window, self.host)?);
+            self.launcher_parts.access = Access::new(window, Kind::Results, Sender::new(self.host))
                 .inspect_err(|e| tracing::error!("screen readers cannot read the launcher: {e}"))
                 .ok();
         }
@@ -139,7 +139,7 @@ impl App {
         }
         // Shows what is known, and learns meanwhile what has been installed since.
         if self.launcher_parts.loading.as_ref().is_none_or(JoinHandle::is_finished) {
-            self.launcher_parts.loading = installed::load(self.data_dir.join("apps.tsv"), Sender::new(self.bar));
+            self.launcher_parts.loading = installed::load(self.data_dir.join("apps.tsv"), Sender::new(self.host));
         }
 
         let found = self.find("");
@@ -172,8 +172,8 @@ impl App {
 
     /// Where it goes on the screen, and its shape: all but the inside of the bar.
     fn launcher_place(&self, l: &LauncherLayout) -> (RectI, Vec<RectI>) {
-        let Some(v) = &self.view else { return Default::default() };
-        let (x, y) = window::origin(self.bar);
+        let Some(v) = &self.bars[0].view else { return Default::default() };
+        let (x, y) = window::origin(self.host);
         let region = raster::region_around(&raster::launcher(l), &raster::bar(&v.layout), (-l.x, -l.y));
         (RectI { x: x + l.x, y: y + l.y, w: l.w, h: l.h }, region)
     }
@@ -199,7 +199,8 @@ impl App {
 
     /// The bar has changed under it.
     pub(super) fn move_launcher(&mut self) {
-        let (Some(l), Some(v), Some(window)) = (&mut self.launcher, &self.view, self.launcher_parts.window) else {
+        let (Some(l), Some(v), Some(window)) = (&mut self.launcher, &self.bars[0].view, self.launcher_parts.window)
+        else {
             return;
         };
         l.layout = LauncherLayout::new(&v.layout, v.monitor.width(), l.found.len());
@@ -279,7 +280,9 @@ impl App {
 
     /// Draws the results, and asks for icons that are not here yet.
     fn show_found(&mut self) {
-        let (Some(l), Some(v), Some(s)) = (&mut self.launcher, &self.view, &self.launcher_parts.search) else { return };
+        let (Some(l), Some(v), Some(s)) = (&mut self.launcher, &self.bars[0].view, &self.launcher_parts.search) else {
+            return;
+        };
         l.layout = LauncherLayout::new(&v.layout, v.monitor.width(), l.found.len());
         let apps: Vec<&Entry> = l.found.iter().map(|i| &s.entries()[*i]).collect();
         let shown: Vec<Shown> =
@@ -295,7 +298,7 @@ impl App {
                 l.layout.icon_px(),
                 self.icon_cache.clone(),
                 icons::Again::Weekly,
-                Sender::new(self.bar),
+                Sender::new(self.host),
             );
         }
         self.tell_launcher();
@@ -330,7 +333,7 @@ impl App {
         else {
             return;
         };
-        let (x, y) = window::origin(self.bar);
+        let (x, y) = window::origin(self.host);
         let (x, y) = (x + l.layout.x, y + l.layout.y);
         let item = |(i, c): (&usize, &RectI)| {
             let name = s.entries()[*i].name.clone();
@@ -430,7 +433,7 @@ impl App {
         });
         self.show_lights();
         self.wait_for_launches();
-        launch::start(path_of(&app.id), Sender::new(self.bar));
+        launch::start(path_of(&app.id), Sender::new(self.host));
     }
 
     /// The key that opens it, as it stands on the bar.

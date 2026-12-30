@@ -99,7 +99,7 @@ fn hidden_on(bar: &RECT, screen: &RECT) -> bool {
     bar.left < screen.right && bar.right > screen.left && bar.top >= screen.bottom - 4
 }
 
-/// The hook below has no other way to know whom to tell. Set once; there is one bar in a process.
+/// The hook below has no other way to know whom to tell. Set once; one window takes all events.
 static LISTENER: OnceLock<Sender> = OnceLock::new();
 
 /// Watches Explorer's windows, and passes on only when a taskbar moves.
@@ -117,19 +117,17 @@ extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, child: 
     }
 }
 
-/// Keeps the hidden taskbar from coming up over the bar whenever the mouse touches the screen edge.
+/// Tells when a Windows taskbar moves, for as long as it is held.
 ///
-/// An empty strip along the edge takes the mouse instead, and a hook tells when the taskbar was up all the same.
+/// An empty strip along the edge of each screen takes the mouse, so that the hidden taskbar does not come up whenever
+/// the mouse touches the edge. This hook tells when it was up all the same.
 pub struct Guard {
-    bar: HWND,
-    strip: HWND,
     hook: HWINEVENTHOOK,
-    screen: RECT,
 }
 
 impl Guard {
-    pub fn new(bar: HWND, strip: HWND, screen: RECT) -> Result<Self> {
-        LISTENER.get_or_init(|| Sender::new(bar));
+    pub fn new(to: Sender) -> Result<Self> {
+        LISTENER.get_or_init(|| to);
         // SAFETY: out-of-context hooks call back on this thread, through its message loop, until unhooked in drop.
         let hook = unsafe {
             let mut process = 0;
@@ -140,22 +138,22 @@ impl Guard {
         if hook.is_invalid() {
             return Err(Error::from_thread());
         }
-        Ok(Self { bar, strip, hook, screen })
+        Ok(Self { hook })
     }
+}
 
-    /// Windows raises its taskbar above us each time it comes up. Once it is down, go above it again.
-    pub fn taskbar_moved(&self, taskbar: isize) {
-        let mut r = RECT::default();
-        // SAFETY: plain window calls; a stale handle only makes them fail.
-        unsafe {
-            if GetWindowRect(HWND(taskbar as _), &mut r).is_err() || !hidden_on(&r, &self.screen) {
-                return; // still showing: the person asked for it
-            }
-            for w in [self.strip, self.bar] {
-                let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-                if let Err(e) = SetWindowPos(w, Some(HWND_TOPMOST), 0, 0, 0, 0, keep) {
-                    tracing::warn!("not back on top: {e}");
-                }
+/// Windows raises its taskbar above the bar on this screen each time it comes up. Once it is down, go above it again.
+pub fn stay_above(taskbar: isize, strip: HWND, bar: HWND, screen: &RECT) {
+    let mut r = RECT::default();
+    // SAFETY: plain window calls; a stale handle only makes them fail.
+    unsafe {
+        if GetWindowRect(HWND(taskbar as _), &mut r).is_err() || !hidden_on(&r, screen) {
+            return; // still showing: the person asked for it
+        }
+        for w in [strip, bar] {
+            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            if let Err(e) = SetWindowPos(w, Some(HWND_TOPMOST), 0, 0, 0, 0, keep) {
+                tracing::warn!("not back on top: {e}");
             }
         }
     }

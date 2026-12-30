@@ -1,7 +1,6 @@
 //! Space reserved at the bottom of the screen, so that maximized windows stop at the bar.
 use windows::Win32::{
     Foundation::*,
-    Graphics::Gdi::*,
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 
@@ -66,8 +65,9 @@ pub fn full_screen_on(screen: &RECT, front: HWND, before: Option<HWND>) -> Optio
         if hides(front, screen) {
             return Some(front);
         }
-        let here = MonitorFromRect(screen, MONITOR_DEFAULTTONEAREST);
-        let elsewhere = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) != here;
+        let mut r = RECT::default();
+        let known = GetWindowRect(front, &mut r).is_ok();
+        let elsewhere = known && !holds(screen, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
         before.filter(|b| elsewhere && hides(*b, screen))
     }
 }
@@ -82,6 +82,10 @@ fn hides(h: HWND, screen: &RECT) -> bool {
     // The desktop covers the screen too, but nobody means that by full screen.
     let desktop = matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Progman" | "WorkerW");
     shown && !desktop && covers(&r, screen)
+}
+
+fn holds(screen: &RECT, x: i32, y: i32) -> bool {
+    (screen.left..screen.right).contains(&x) && (screen.top..screen.bottom).contains(&y)
 }
 
 fn covers(window: &RECT, screen: &RECT) -> bool {

@@ -347,7 +347,7 @@ mod tests {
     const CLEAR: [u8; 4] = [0; 4];
 
     fn five_keys() -> Layout {
-        Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 5)
+        Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 5, true)
     }
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
     #[test]
     fn a_popup_that_floats_is_closed_all_around() {
         use crate::model::menu::Menu;
-        let bar = Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 1);
+        let bar = Layout::new(1920, 1.0, metrics(SizeChoice::Auto, 1080.0), 1, true);
         let i = popup(&PopupLayout::new(&bar, 0, &Menu::app(true, 1, false), LIST_W));
         assert_eq!((i.at(i.w / 2, 0), i.at(i.w / 2, i.h - 1)), ([69; 4], [69; 4]));
         assert_eq!((i.at(0, 0), i.at(i.w - 1, i.h - 1)), (CLEAR, CLEAR));

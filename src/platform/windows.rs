@@ -31,6 +31,8 @@ pub enum Notice {
     /// This one came to the front. For a moment after, Windows may still name the previous one if asked.
     Front(WindowId),
     Minimized(WindowId, bool),
+    /// It may be on another monitor now.
+    Moved(WindowId),
 }
 
 /// The hooks have no other way to know whom to tell. Set once; there is one bar in a process.
@@ -47,6 +49,7 @@ impl Tracker {
         let mut me = Self { hooks: vec![] };
         for (first, last) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE), // and SHOW, in between
             (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
@@ -82,6 +85,7 @@ extern "system" fn happened(_: HWINEVENTHOOK, event: u32, h: HWND, object: i32, 
     let id = WindowId(h.0 as isize);
     let notice = match event {
         EVENT_SYSTEM_FOREGROUND => Notice::Front(id),
+        EVENT_SYSTEM_MOVESIZEEND => Notice::Moved(id),
         EVENT_SYSTEM_MINIMIZESTART => Notice::Minimized(id, true),
         EVENT_SYSTEM_MINIMIZEEND => Notice::Minimized(id, false),
         EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => Notice::Gone(id),
@@ -144,7 +148,23 @@ pub fn describe(id: WindowId) -> Option<Window> {
     let name = path.as_deref().and_then(|p| Path::new(p).file_stem()).unwrap_or_default().to_string_lossy().into();
     // SAFETY: as above.
     let minimized = unsafe { IsIconic(h) }.as_bool();
-    Some(Window { id, ids, name, path: by_id.or(path)?, minimized })
+    Some(Window { id, ids, name, path: by_id.or(path)?, minimized, middle: middle(id) })
+}
+
+/// The middle of a window on the desktop. For a minimized one, where it would come back.
+pub fn middle(id: WindowId) -> (i32, i32) {
+    let h = HWND(id.0 as _);
+    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    // SAFETY: plain queries into our own structs; a stale handle leaves them as they are.
+    let r = unsafe {
+        if IsIconic(h).as_bool() && GetWindowPlacement(h, &mut place).is_ok() {
+            place.rcNormalPosition
+        } else {
+            let _ = GetWindowRect(h, &mut place.rcNormalPosition);
+            place.rcNormalPosition
+        }
+    };
+    ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
 }
 
 /// The window in front.

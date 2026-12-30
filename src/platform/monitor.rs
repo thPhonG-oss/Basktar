@@ -1,4 +1,6 @@
 //! Which monitors exist, and which one Frame lives on.
+use crate::model::apps::Screen;
+use std::path::Path;
 use windows::{
     Win32::{
         Foundation::*,
@@ -15,6 +17,8 @@ pub struct Monitor {
     pub rect: RECT,
     pub dpi: u32,
     pub primary: bool,
+    /// Not a half that was cut for a test.
+    pub whole: bool,
 }
 
 impl Monitor {
@@ -28,6 +32,19 @@ impl Monitor {
 
     pub fn height(&self) -> i32 {
         self.rect.bottom - self.rect.top
+    }
+
+    /// Its place, for the model.
+    pub fn screen(&self) -> Screen {
+        let r = self.rect;
+        Screen { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+    }
+
+    /// Two monitors out of one, so that a test needs only one.
+    fn halves(self) -> [Self; 2] {
+        let middle = (self.rect.left + self.rect.right) / 2;
+        let half = |n: u8, primary, rect| Self { id: format!("{}/{n}", self.id), rect, primary, whole: false, ..self };
+        [half(1, self.primary, RECT { right: middle, ..self.rect }), half(2, false, RECT { left: middle, ..self.rect })]
     }
 
     fn read(m: HMONITOR) -> Option<Self> {
@@ -50,6 +67,7 @@ impl Monitor {
                 rect: info.monitorInfo.rcMonitor,
                 dpi,
                 primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                whole: true,
             })
         }
     }
@@ -66,7 +84,13 @@ pub fn list() -> Vec<Monitor> {
     if !unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&raw mut found as isize)) }.as_bool() {
         tracing::warn!("could not list the monitors");
     }
-    found.into_iter().filter_map(Monitor::read).collect()
+    let all = found.into_iter().filter_map(Monitor::read);
+    // For tests: while the file with this name exists. So a monitor can also seem to go and come back.
+    if std::env::var_os("FRAME_SPLIT").is_some_and(|f| Path::new(&f).exists()) {
+        all.flat_map(Monitor::halves).collect()
+    } else {
+        all.collect()
+    }
 }
 
 /// Where the space for ordinary windows ends on this screen, as reserved by everyone together.
@@ -77,37 +101,60 @@ pub fn work_bottom(screen: &RECT) -> i32 {
     if known.as_bool() { info.rcWork.bottom } else { screen.bottom }
 }
 
-/// The wanted monitor, or the primary one while it is away.
-pub fn choose<'a>(all: &'a [Monitor], wanted: &str) -> Option<&'a Monitor> {
-    all.iter().find(|m| m.id == wanted).or_else(|| all.iter().find(|m| m.primary)).or(all.first())
+/// The monitors that get a bar, the one for the main bar first: the wanted one, or the primary one while that is away.
+pub fn choose(mut all: Vec<Monitor>, wanted: &str, every: bool) -> Vec<Monitor> {
+    let found = all.iter().position(|m| m.id == wanted).or_else(|| all.iter().position(|m| m.primary));
+    if let Some(main) = found {
+        all[..=main].rotate_right(1);
+    }
+    all.truncate(if every { all.len() } else { 1 });
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn two() -> Vec<Monitor> {
-        let m = |id: &str, primary| Monitor { id: id.into(), rect: RECT::default(), dpi: 96, primary };
-        vec![m("side", false), m("main", true)]
+    fn monitor(id: &str, primary: bool) -> Monitor {
+        let rect = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        Monitor { id: id.into(), rect, dpi: 96, primary, whole: true }
+    }
+
+    fn chosen(wanted: &str, every: bool) -> Vec<String> {
+        let all = vec![monitor("side", false), monitor("main", true), monitor("third", false)];
+        choose(all, wanted, every).into_iter().map(|m| m.id).collect()
     }
 
     #[test]
     fn primary_by_default() {
-        assert_eq!(choose(&two(), "primary").unwrap().id, "main");
+        assert_eq!(chosen("primary", false), ["main"]);
     }
 
     #[test]
     fn a_named_monitor_when_connected() {
-        assert_eq!(choose(&two(), "side").unwrap().id, "side");
+        assert_eq!(chosen("third", false), ["third"]);
     }
 
     #[test]
     fn primary_while_the_named_one_is_away() {
-        assert_eq!(choose(&two(), "gone").unwrap().id, "main");
+        assert_eq!(chosen("gone", false), ["main"]);
+    }
+
+    #[test]
+    fn with_every_monitor_the_main_one_comes_first() {
+        assert_eq!(chosen("primary", true), ["main", "side", "third"]);
+        assert_eq!(chosen("third", true), ["third", "side", "main"]);
     }
 
     #[test]
     fn nothing_when_no_monitor_is_connected() {
-        assert_eq!(choose(&[], "primary"), None);
+        assert!(choose(vec![], "primary", true).is_empty());
+    }
+
+    #[test]
+    fn halves_cover_the_monitor_and_only_one_is_primary() {
+        let [a, b] = monitor("m", true).halves();
+        assert_eq!((a.rect.left, a.rect.right, b.rect.left, b.rect.right), (0, 960, 960, 1920));
+        assert!(a.primary && !b.primary && a.id != b.id && !a.whole);
     }
 }

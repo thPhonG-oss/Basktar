@@ -14,6 +14,7 @@ public static class W {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+  public static void Move(IntPtr h, int x, int y) { SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x15); }
   public static void Under(IntPtr h, IntPtr above) { SetWindowPos(h, above, 0, 0, 0, 0, 0x13); }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(P p);
@@ -51,6 +52,8 @@ public static class W {
   public static string At(int x, int y) { return Class(GetAncestor(WindowFromPoint(pt(x, y)), 2)); }
   public static R Work(int x, int y) { var i = new M(); i.cb = (uint)Marshal.SizeOf(typeof(M)); GetMonitorInfoW(MonitorFromPoint(pt(x, y), 2), ref i); return i.work; }
   public static uint Dpi(int x, int y) { uint a, b; GetDpiForMonitor(MonitorFromPoint(pt(x, y), 2), 0, out a, out b); return a; }
+  // On a thread of its own: dragging a window of this script keeps the script busy until the button is up.
+  public static void Pull(int x, int y, int to) { new System.Threading.Thread(() => { try { Go(x, y); Down(); for (int i = 1; i <= 12; i++) { System.Threading.Thread.Sleep(15); Go(x + (to - x) * i / 12, y); } System.Threading.Thread.Sleep(30); } finally { Up(); } }).Start(); }
   public static void Go(int x, int y) { SetCursorPos(x, y); mouse_event(1, 1, 0, 0, UIntPtr.Zero); mouse_event(1, -1, 0, 0, UIntPtr.Zero); }
   public static void Down() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
   public static void Up() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }

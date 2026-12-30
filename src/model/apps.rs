@@ -1,6 +1,6 @@
 //! Which apps are on the bar, which of their windows are open, and what a click on a key means.
 use crate::{config::Pin, model::menu::WindowState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Another app's window. Only a number: the window may be gone at any moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -16,6 +16,25 @@ pub struct Window {
     pub name: String,
     pub path: String,
     pub minimized: bool,
+    /// Its middle on the desktop. Decides which screen it is on.
+    pub middle: (i32, i32),
+}
+
+/// A monitor's place on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Screen {
+    /// How far a point is outside, squared. 0 inside.
+    fn distance(&self, (x, y): (i32, i32)) -> i64 {
+        let out = |v: i32, from: i32, to: i32| i64::from((from - v).max(v - (to - 1)).max(0));
+        out(x, self.left, self.right).pow(2) + out(y, self.top, self.bottom).pow(2)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +44,8 @@ pub enum Change {
     Closed(WindowId),
     Front(Option<WindowId>),
     Minimized(WindowId, bool),
+    /// Holds the new middle of the window.
+    Moved(WindowId, (i32, i32)),
 }
 
 /// What the light says about an app.
@@ -85,6 +106,8 @@ struct App {
     ids: Vec<String>,
     /// Last used first.
     windows: Vec<WindowId>,
+    /// Where its last window was. The key waits there once that is gone.
+    last_on: usize,
 }
 
 /// The keys of the bar in order, and the windows behind each.
@@ -92,6 +115,9 @@ pub struct Apps {
     list: Vec<App>,
     front: Option<WindowId>,
     minimized: HashSet<WindowId>,
+    /// Those with a bar, the main one first.
+    screens: Vec<Screen>,
+    middles: HashMap<WindowId, (i32, i32)>,
     /// For the next key.
     next: usize,
 }
@@ -132,17 +158,37 @@ impl Apps {
                 pinned: true,
                 ids: [Some(own), target].into_iter().flatten().collect(),
                 windows: vec![],
+                last_on: 0,
             }
         };
         Self {
             list: pins.iter().enumerate().map(app).collect(),
             front: None,
             minimized: HashSet::new(),
+            screens: vec![],
+            middles: HashMap::new(),
             next: pins.len(),
         }
     }
 
-    /// Returns whether a key came or went.
+    /// Says where the bars are.
+    pub fn set_screens(&mut self, screens: Vec<Screen>) {
+        self.screens = screens;
+    }
+
+    /// The screen a window is on, or the nearest one that has a bar.
+    pub fn screen_of(&self, id: WindowId) -> usize {
+        let Some(middle) = self.middles.get(&id) else { return 0 };
+        let near = self.screens.iter().enumerate().min_by_key(|(_, s)| s.distance(*middle));
+        near.map_or(0, |(i, _)| i)
+    }
+
+    /// The screen the person works on.
+    pub fn front_screen(&self) -> usize {
+        self.front.map_or(0, |f| self.screen_of(f))
+    }
+
+    /// Returns whether a key may have come or gone.
     pub fn on(&mut self, c: Change) -> bool {
         match c {
             Change::Opened(w) => {
@@ -151,22 +197,24 @@ impl Apps {
                 } else {
                     self.minimized.remove(&w.id)
                 };
+                let moved = self.moved(w.id, w.middle);
                 let ids = grouping(&w.ids);
                 let old = self.app_of(w.id);
                 if old.is_some_and(|a| self.list[a].is(&ids)) {
-                    return false;
+                    return moved;
                 }
                 self.remove(w.id);
                 match self.list.iter_mut().find(|a| a.is(&ids)) {
                     Some(a) => {
                         a.windows.push(w.id);
-                        false
+                        // On another screen it may be the first.
+                        self.screens.len() > 1
                     }
                     None => {
                         let pin = Pin { name: w.name, path: w.path };
                         let key = Key { id: KeyId(self.next), pin };
                         self.next += 1;
-                        self.list.push(App { key, pinned: false, ids, windows: vec![w.id] });
+                        self.list.push(App { key, pinned: false, ids, windows: vec![w.id], last_on: 0 });
                         true
                     }
                 }
@@ -176,8 +224,12 @@ impl Apps {
                 if self.front == Some(id) {
                     self.front = None;
                 }
+                if let Some(a) = self.app_of(id) {
+                    self.list[a].last_on = self.screen_of(id);
+                }
                 self.remove(id);
-                false
+                let gone = self.middles.remove(&id).is_some();
+                gone && self.screens.len() > 1
             }
             Change::Front(id) => {
                 self.front = id;
@@ -196,7 +248,22 @@ impl Apps {
                 }
                 false
             }
+            Change::Moved(id, middle) => self.app_of(id).is_some() && self.moved(id, middle),
         }
+    }
+
+    fn moved(&mut self, id: WindowId, middle: (i32, i32)) -> bool {
+        let old = self.screen_of(id);
+        self.middles.insert(id, middle).is_some() && old != self.screen_of(id)
+    }
+
+    /// The keys of one bar: the pinned apps, and the others that have a window on its screen.
+    pub fn keys_on(&self, screen: usize) -> impl Iterator<Item = &Key> {
+        let here = move |a: &&App| {
+            let empty = a.windows.is_empty() && a.last_on == screen;
+            a.pinned || empty || a.windows.iter().any(|w| self.screen_of(*w) == screen)
+        };
+        self.list.iter().filter(here).map(|a| &a.key)
     }
 
     /// The pinned apps, then the others, oldest first.
@@ -251,13 +318,27 @@ impl Apps {
 
     /// The windows of one app, last used first.
     pub fn windows_of(&self, id: KeyId) -> Vec<(WindowId, WindowState)> {
-        let Some(a) = self.list.iter().find(|a| a.key.id == id) else { return vec![] };
-        let state = |w: &WindowId| match (self.minimized.contains(w), self.front == Some(*w)) {
+        let app = self.list.iter().find(|a| a.key.id == id);
+        app.map(|a| a.windows.iter().map(|w| (*w, self.state(*w))).collect()).unwrap_or_default()
+    }
+
+    /// Those that its key means on this screen: the ones there, or all if there are none.
+    pub fn windows_on(&self, id: KeyId, screen: usize) -> Vec<(WindowId, WindowState)> {
+        let app = self.list.iter().find(|a| a.key.id == id);
+        app.map(|a| self.meant(a, screen).into_iter().map(|w| (w, self.state(w))).collect()).unwrap_or_default()
+    }
+
+    fn meant(&self, a: &App, screen: usize) -> Vec<WindowId> {
+        let here: Vec<WindowId> = a.windows.iter().copied().filter(|w| self.screen_of(*w) == screen).collect();
+        if here.is_empty() { a.windows.clone() } else { here }
+    }
+
+    fn state(&self, w: WindowId) -> WindowState {
+        match (self.minimized.contains(&w), self.front == Some(w)) {
             (true, _) => WindowState::Minimized,
             (_, true) => WindowState::Front,
             _ => WindowState::Open,
-        };
-        a.windows.iter().map(|w| (*w, state(w))).collect()
+        }
     }
 
     /// Every window on a key.
@@ -265,19 +346,25 @@ impl Apps {
         self.list.iter().flat_map(|a| a.windows.iter().copied())
     }
 
-    pub fn light(&self, key: usize) -> Light {
-        match self.list.get(key) {
-            None => Light::Off,
-            Some(a) if a.windows.is_empty() => Light::Off,
-            Some(a) if self.in_front(a).is_some() => Light::Active,
-            Some(a) if a.windows.iter().all(|w| self.minimized.contains(w)) => Light::Minimized,
-            Some(_) => Light::Running,
+    pub fn is_running(&self, id: KeyId) -> bool {
+        self.list.iter().any(|a| a.key.id == id && !a.windows.is_empty())
+    }
+
+    /// What the light on this screen's bar says.
+    pub fn light(&self, key: usize, screen: usize) -> Light {
+        let Some(a) = self.list.get(key).filter(|a| !a.windows.is_empty()) else { return Light::Off };
+        if self.in_front(a, screen).is_some() {
+            Light::Active
+        } else if self.meant(a, screen).iter().all(|w| self.minimized.contains(w)) {
+            Light::Minimized
+        } else {
+            Light::Running
         }
     }
 
-    pub fn click(&self, key: usize) -> Action {
+    pub fn click(&self, key: usize, screen: usize) -> Action {
         let Some(a) = self.list.get(key) else { return Action::Launch };
-        match (self.in_front(a), a.windows.as_slice()) {
+        match (self.in_front(a, screen), self.meant(a, screen).as_slice()) {
             (_, []) => Action::Launch,
             (Some(only), [_]) => Action::Minimize(only),
             (None, [only]) => Action::Raise(*only),
@@ -289,8 +376,10 @@ impl Apps {
         self.app_of(id)
     }
 
-    fn in_front(&self, a: &App) -> Option<WindowId> {
-        self.front.filter(|f| a.windows.contains(f) && !self.minimized.contains(f))
+    /// The window in front, if it is one of this app's, on this screen.
+    fn in_front(&self, a: &App, screen: usize) -> Option<WindowId> {
+        let here = |f: &WindowId| a.windows.contains(f) && self.screen_of(*f) == screen;
+        self.front.filter(|f| here(f) && !self.minimized.contains(f))
     }
 
     fn app_of(&self, id: WindowId) -> Option<usize> {
@@ -335,6 +424,7 @@ mod tests {
             name: format!("App {id}"),
             path: ids.last().unwrap().to_string(),
             minimized: false,
+            middle: (0, 0),
         }
     }
 
@@ -356,28 +446,28 @@ mod tests {
     fn a_pinned_exe_matches_by_path_when_the_window_has_another_id() {
         let mut a = bar();
         assert!(!open(&mut a, 1, &["308046B0AF4A39CB", FIREFOX]));
-        assert_eq!((a.light(1), names(&a)), (Light::Running, PINNED.map(String::from).to_vec()));
+        assert_eq!((a.light(1, 0), names(&a)), (Light::Running, PINNED.map(String::from).to_vec()));
     }
 
     #[test]
     fn a_packaged_pin_matches_by_id_without_regard_to_case() {
         let mut a = bar();
         open(&mut a, 1, &[&TERMINAL.to_uppercase(), r"C:\Program Files\WindowsApps\x\WindowsTerminal.exe"]);
-        assert_eq!(a.light(3), Light::Running);
+        assert_eq!(a.light(3, 0), Light::Running);
     }
 
     #[test]
     fn a_desktop_app_pinned_by_id_matches_by_the_exe_behind_it() {
         let mut a = bar();
         open(&mut a, 1, &["MSEdge.UserData.Profile1", EDGE]);
-        assert_eq!(a.light(2), Light::Running);
+        assert_eq!(a.light(2, 0), Light::Running);
     }
 
     #[test]
     fn an_installed_web_app_does_not_join_its_browser() {
         let mut a = bar();
         assert!(open(&mut a, 1, &["Chrome._crx_abcdef", EDGE]));
-        assert_eq!((a.light(2), a.light(4)), (Light::Off, Light::Running));
+        assert_eq!((a.light(2, 0), a.light(4, 0)), (Light::Off, Light::Running));
     }
 
     #[test]
@@ -406,10 +496,10 @@ mod tests {
         open(&mut a, 1, &[r"C:\slow.exe"]);
         open(&mut a, 2, &[r"C:\other.exe"]);
         assert!(!a.on(Change::Closed(WindowId(1))), "the key waits a moment");
-        assert_eq!((a.light(4), a.click(4)), (Light::Off, Action::Launch));
+        assert_eq!((a.light(4, 0), a.click(4, 0)), (Light::Off, Action::Launch));
         assert!(!open(&mut a, 3, &[r"C:\slow.exe"]));
         assert!(!a.sweep());
-        assert_eq!((names(&a)[4..].to_vec(), a.light(4)), (vec!["App 1".into(), "App 2".into()], Light::Running));
+        assert_eq!((names(&a)[4..].to_vec(), a.light(4, 0)), (vec!["App 1".into(), "App 2".into()], Light::Running));
     }
 
     #[test]
@@ -422,7 +512,7 @@ mod tests {
         let (browser, first, second) = (of(&a, 1), of(&a, 2), of(&a, 3));
         assert!(browser != first && first != second);
         for (id, w) in [(browser, 1), (first, 2), (second, 3)] {
-            assert_eq!(a.click(a.position(id).unwrap()), Action::Raise(WindowId(w)));
+            assert_eq!(a.click(a.position(id).unwrap(), 0), Action::Raise(WindowId(w)));
         }
         // An id stays with its app when others leave.
         a.on(Change::Closed(WindowId(2)));
@@ -435,7 +525,7 @@ mod tests {
         let mut a = bar();
         open(&mut a, 1, &[EXPLORER]);
         assert!(!a.on(Change::Closed(WindowId(1))));
-        assert_eq!((a.light(0), names(&a)), (Light::Off, PINNED.map(String::from).to_vec()));
+        assert_eq!((a.light(0, 0), names(&a)), (Light::Off, PINNED.map(String::from).to_vec()));
     }
 
     #[test]
@@ -444,12 +534,12 @@ mod tests {
         open(&mut a, 1, &[EXPLORER]);
         open(&mut a, 2, &[EXPLORER]);
         a.on(Change::Minimized(WindowId(1), true));
-        assert_eq!(a.light(0), Light::Running, "one is still showing");
+        assert_eq!(a.light(0, 0), Light::Running, "one is still showing");
         a.on(Change::Minimized(WindowId(2), true));
-        assert_eq!(a.light(0), Light::Minimized);
+        assert_eq!(a.light(0, 0), Light::Minimized);
         a.on(Change::Minimized(WindowId(1), false));
         front(&mut a, 1);
-        assert_eq!(a.light(0), Light::Active);
+        assert_eq!(a.light(0, 0), Light::Active);
     }
 
     #[test]
@@ -458,22 +548,22 @@ mod tests {
         open(&mut a, 1, &[EXPLORER]);
         front(&mut a, 1);
         front(&mut a, 99);
-        assert_eq!(a.light(0), Light::Running);
+        assert_eq!(a.light(0, 0), Light::Running);
         front(&mut a, 1);
         a.on(Change::Front(None));
-        assert_eq!(a.light(0), Light::Running);
+        assert_eq!(a.light(0, 0), Light::Running);
     }
 
     #[test]
     fn a_click_launches_raises_restores_and_minimizes() {
         let mut a = bar();
-        assert_eq!(a.click(0), Action::Launch);
+        assert_eq!(a.click(0, 0), Action::Launch);
         open(&mut a, 1, &[EXPLORER]);
-        assert_eq!(a.click(0), Action::Raise(WindowId(1)));
+        assert_eq!(a.click(0, 0), Action::Raise(WindowId(1)));
         front(&mut a, 1);
-        assert_eq!(a.click(0), Action::Minimize(WindowId(1)));
+        assert_eq!(a.click(0, 0), Action::Minimize(WindowId(1)));
         a.on(Change::Minimized(WindowId(1), true));
-        assert_eq!(a.click(0), Action::Raise(WindowId(1)), "minimized, though Windows named no new front yet");
+        assert_eq!(a.click(0, 0), Action::Raise(WindowId(1)), "minimized, though Windows named no new front yet");
     }
 
     #[test]
@@ -481,11 +571,11 @@ mod tests {
         let mut a = bar();
         open(&mut a, 1, &[EXPLORER]);
         open(&mut a, 2, &[EXPLORER]);
-        assert_eq!(a.click(0), Action::List);
+        assert_eq!(a.click(0, 0), Action::List);
         front(&mut a, 2);
-        assert_eq!(a.click(0), Action::List);
+        assert_eq!(a.click(0, 0), Action::List);
         a.on(Change::Closed(WindowId(1)));
-        assert_eq!(a.click(0), Action::Minimize(WindowId(2)));
+        assert_eq!(a.click(0, 0), Action::Minimize(WindowId(2)));
     }
 
     #[test]
@@ -505,7 +595,7 @@ mod tests {
         assert!(open(&mut a, 1, &[r"C:\host.exe"]));
         open(&mut a, 1, &[TERMINAL, r"C:\host.exe"]);
         assert!(a.sweep());
-        assert_eq!((names(&a), a.light(3)), (PINNED.map(String::from).to_vec(), Light::Running));
+        assert_eq!((names(&a), a.light(3, 0)), (PINNED.map(String::from).to_vec(), Light::Running));
     }
 
     #[test]
@@ -526,7 +616,7 @@ mod tests {
         open(&mut a, 1, &[EXPLORER]);
         let (files, firefox) = (a.keys().next().unwrap().id, a.keys().nth(1).unwrap().id);
         assert_eq!(a.pin(files, false).len(), 3);
-        assert_eq!((names(&a).last().unwrap().as_str(), a.light(3)), ("File Explorer", Light::Running));
+        assert_eq!((names(&a).last().unwrap().as_str(), a.light(3, 0)), ("File Explorer", Light::Running));
         a.pin(firefox, false);
         assert!(a.sweep());
         assert_eq!(names(&a), ["Edge", "Terminal", "File Explorer"]);
@@ -564,6 +654,81 @@ mod tests {
 
     #[test]
     fn keys_past_the_end_are_harmless() {
-        assert_eq!((bar().light(50), bar().click(50)), (Light::Off, Action::Launch));
+        assert_eq!((bar().light(50, 0), bar().click(50, 0)), (Light::Off, Action::Launch));
+    }
+
+    /// Two screens side by side: 0 is the main one on the left, 1 is on the right.
+    fn two_screens() -> Apps {
+        let mut a = bar();
+        let screen = |left| Screen { left, top: 0, right: left + 1920, bottom: 1080 };
+        a.set_screens(vec![screen(0), screen(1920)]);
+        a
+    }
+
+    fn open_at(a: &mut Apps, id: isize, path: &str, x: i32) -> bool {
+        a.on(Change::Opened(Window { middle: (x, 500), ..window(id, &[path]) }))
+    }
+
+    const ON_LEFT: i32 = 900;
+    const ON_RIGHT: i32 = 2500;
+
+    #[test]
+    fn an_app_is_on_the_bar_of_the_screen_that_holds_its_window() {
+        let mut a = two_screens();
+        assert!(open_at(&mut a, 1, r"C:\x\notes.exe", ON_RIGHT));
+        assert_eq!((a.keys_on(0).count(), a.keys_on(1).count()), (4, 5), "pinned apps are on both");
+        assert!(a.on(Change::Moved(WindowId(1), (ON_LEFT, 500))), "it was dragged over");
+        assert_eq!((a.keys_on(0).count(), a.keys_on(1).count()), (5, 4));
+        assert!(!a.on(Change::Moved(WindowId(1), (ON_LEFT + 50, 500))), "a move on one screen changes no row");
+        assert!(open_at(&mut a, 2, r"C:\x\notes.exe", ON_RIGHT), "a second window makes the first key there");
+        assert_eq!((a.keys_on(0).count(), a.keys_on(1).count()), (5, 5));
+    }
+
+    #[test]
+    fn a_window_between_the_screens_belongs_to_the_nearest() {
+        let mut a = two_screens();
+        for (x, y, on) in [(1919, 0, 0), (1920, 0, 1), (-400, 500, 0), (5000, 2000, 1), (1500, 9000, 0)] {
+            a.on(Change::Opened(Window { middle: (x, y), ..window(1, &[FIREFOX]) }));
+            assert_eq!(a.screen_of(WindowId(1)), on, "{x}, {y}");
+        }
+        a.set_screens(vec![]);
+        assert_eq!(a.screen_of(WindowId(1)), 0, "without any bar there is only one answer");
+        assert_eq!(a.screen_of(WindowId(99)), 0);
+    }
+
+    #[test]
+    fn only_the_bar_under_the_front_window_has_the_ring() {
+        let mut a = two_screens();
+        open_at(&mut a, 1, FIREFOX, ON_RIGHT);
+        a.on(Change::Front(Some(WindowId(1))));
+        assert_eq!((a.light(1, 0), a.light(1, 1)), (Light::Running, Light::Active));
+        assert_eq!(a.front_screen(), 1);
+        a.on(Change::Minimized(WindowId(1), true));
+        assert_eq!((a.light(1, 0), a.light(1, 1)), (Light::Minimized, Light::Minimized));
+    }
+
+    #[test]
+    fn a_click_means_the_windows_on_that_screen_first() {
+        let mut a = two_screens();
+        open_at(&mut a, 1, FIREFOX, ON_LEFT);
+        open_at(&mut a, 2, FIREFOX, ON_RIGHT);
+        a.on(Change::Front(Some(WindowId(2))));
+        assert_eq!((a.click(1, 0), a.click(1, 1)), (Action::Raise(WindowId(1)), Action::Minimize(WindowId(2))));
+        let firefox = a.keys().nth(1).unwrap().id;
+        assert_eq!(a.windows_on(firefox, 0).len(), 1);
+        assert_eq!(a.windows_of(firefox).len(), 2);
+        a.on(Change::Closed(WindowId(1)));
+        assert_eq!(a.click(1, 0), Action::Raise(WindowId(2)), "not a second copy, and not minimized from afar");
+        assert_eq!(a.windows_on(firefox, 0).len(), 1);
+    }
+
+    #[test]
+    fn the_key_of_a_closed_app_waits_where_its_window_was() {
+        let mut a = two_screens();
+        open_at(&mut a, 1, r"C:\x\splash.exe", ON_RIGHT);
+        a.on(Change::Closed(WindowId(1)));
+        assert_eq!((a.keys_on(0).count(), a.keys_on(1).count()), (4, 5));
+        assert!(a.sweep());
+        assert_eq!(a.keys_on(1).count(), 4);
     }
 }

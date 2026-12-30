@@ -2,8 +2,8 @@
 use crate::{
     app::{App, Event},
     home::Home,
-    model::focus::Press,
-    platform::{access, appbar::WM_APPBAR, taskbar},
+    model::{apps::WindowId, focus::Press},
+    platform::{access, appbar::WM_APPBAR, taskbar, windows::Notice},
     ui::layout::RectI,
 };
 use std::{ops::ControlFlow, sync::OnceLock};
@@ -18,6 +18,8 @@ use windows::{
 };
 
 const BAR_CLASS: PCWSTR = w!("FrameBar");
+/// A bar on another monitor than the main one.
+const SIDE_CLASS: PCWSTR = w!("FrameSideBar");
 const EDGE_CLASS: PCWSTR = w!("FrameEdge");
 const TIP_CLASS: PCWSTR = w!("FrameTip");
 const WM_EVENT: u32 = WM_APP + 1;
@@ -142,12 +144,19 @@ pub fn track_leave(h: HWND) {
     }
 }
 
+/// Who gets the events of a bar's window. A bar on the side names the main one; that one has no such note.
+fn listener(h: HWND) -> HWND {
+    // SAFETY: our own window; the note is a window handle or 0.
+    let main = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) };
+    if main == 0 { h } else { HWND(main as _) }
+}
+
 fn send_mouse(h: HWND, kind: Mouse, l: LPARAM, extra: bool) {
     // The position is two signed 16-bit numbers: a captured mouse can be left of or above the window.
     let (x, y) = (i32::from(l.0 as i16), i32::from((l.0 >> 16) as i16));
     // SAFETY: no preconditions.
     let at = unsafe { GetMessageTime() } as u32;
-    Sender::new(h).send(Event::Mouse { kind, x, y, at, extra });
+    Sender::new(listener(h)).send(Event::Mouse { bar: h.0 as isize, kind, x, y, at, extra });
 }
 
 /// Takes the event out of a message, if it carries one of ours.
@@ -163,17 +172,45 @@ fn shell_restarted() -> u32 {
     *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
+/// The message with news from the shell, for windows that asked for it.
+fn shell_hook() -> u32 {
+    static ID: OnceLock<u32> = OnceLock::new();
+    // SAFETY: no preconditions.
+    *ID.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) })
+}
+
+/// Asks the shell to tell this window when others go to another monitor, as with Win + Shift + arrow.
+pub fn hear_of_monitors(bar: HWND) {
+    // SAFETY: our own window. Windows forgets it when that window goes.
+    if !unsafe { RegisterShellHookWindow(bar) }.as_bool() {
+        tracing::warn!("windows that Win + Shift + arrow moves are noticed late: {}", Error::from_thread());
+    }
+}
+
 extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if let Some(e) = event_in(m, w, l) {
         // Only a modal loop dispatches these. We run none while the bar exists.
         tracing::warn!("event lost in a modal loop: {e:?}");
         return LRESULT(0);
     }
+    let (main, from) = (listener(h), h.0 as isize);
+    let to = Sender::new(main);
+    // Windows tells every window about these. Once is enough.
+    let for_all = matches!(m, WM_DISPLAYCHANGE | WM_TIMECHANGE | WM_SETTINGCHANGE | WM_POWERBROADCAST | WM_ENDSESSION);
+    if main != h && (for_all || m == shell_restarted()) {
+        // SAFETY: forwards exactly what Windows passed in.
+        return unsafe { DefWindowProcW(h, m, w, l) };
+    }
     match m {
-        WM_APPBAR => Sender::new(h).send(Event::AppBar { code: w.0 as u32 }),
-        _ if m == shell_restarted() => Sender::new(h).send(Event::ShellRestarted),
-        WM_CLOSE => Sender::new(h).send(Event::Quit),
-        WM_DISPLAYCHANGE | WM_DPICHANGED => Sender::new(h).send(Event::DisplayChanged),
+        WM_APPBAR => to.send(Event::AppBar { code: w.0 as u32 }),
+        _ if m == shell_restarted() => to.send(Event::ShellRestarted),
+        _ if m == shell_hook() => {
+            if w.0 as u32 == HSHELL_MONITORCHANGED {
+                to.send(Event::Window(Notice::Moved(WindowId(l.0))));
+            }
+        }
+        WM_CLOSE => to.send(Event::Quit),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => to.send(Event::DisplayChanged),
         WM_MOUSEMOVE => {
             track_leave(h);
             send_mouse(h, Mouse::Move, l, false);
@@ -199,25 +236,25 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             // SAFETY: forwards exactly what Windows passed in.
             return access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
         }
-        WM_HOTKEY if w.0 == LAUNCHER_KEY as usize => Sender::new(h).send(Event::LauncherHotkey),
-        WM_HOTKEY => Sender::new(h).send(Event::Hotkey),
+        WM_HOTKEY if w.0 == LAUNCHER_KEY as usize => to.send(Event::LauncherHotkey),
+        WM_HOTKEY => to.send(Event::Hotkey),
         // Alt + F4 is meant for the app the person was in, and must not take the whole bar away. The window menu and
         // the menu mode after Alt or F10 have nothing to show here.
-        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_CLOSE => Sender::new(h).send(Event::Press(Press::Escape)),
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_CLOSE => to.send(Event::Press(Press::Escape)),
         WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => {}
         WM_KEYDOWN | WM_SYSKEYDOWN => match press(w, l, m == WM_SYSKEYDOWN) {
-            Some(p) => Sender::new(h).send(Event::Press(p)),
+            Some(p) => to.send(Event::Press(p)),
             // Others keep their usual meaning, such as Alt + F4 and the keys of Windows itself.
             // SAFETY: forwards exactly what Windows passed in.
             None => return unsafe { DefWindowProcW(h, m, w, l) },
         },
-        WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => Sender::new(h).send(Event::KeyboardLost),
-        WM_TIMECHANGE => Sender::new(h).send(Event::TimeChanged),
-        WM_SETTINGCHANGE => Sender::new(h).send(Event::SettingChanged),
+        WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => to.send(Event::KeyboardLost(from)),
+        WM_TIMECHANGE => to.send(Event::TimeChanged),
+        WM_SETTINGCHANGE => to.send(Event::SettingChanged),
         WM_POWERBROADCAST => {
             match w.0 as u32 {
-                PBT_POWERSETTINGCHANGE => Sender::new(h).send(Event::BatteryChanged),
-                PBT_APMRESUMEAUTOMATIC => Sender::new(h).send(Event::TimeChanged),
+                PBT_POWERSETTINGCHANGE => to.send(Event::BatteryChanged),
+                PBT_APMRESUMEAUTOMATIC => to.send(Event::TimeChanged),
                 _ => {}
             }
             return LRESULT(1);
@@ -227,7 +264,7 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if let Err(e) = unsafe { KillTimer(Some(h), w.0) } {
                 tracing::warn!("timer {}: {e}", w.0);
             }
-            Sender::new(h).send(Event::Timer(w.0));
+            to.send(Event::Timer(w.0));
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         // Windows may end the process as soon as this returns, so there is no time for the queue.
@@ -305,16 +342,36 @@ pub fn use_physical_pixels() -> Result<()> {
 }
 
 pub fn create_bar(inst: HINSTANCE) -> Result<HWND> {
-    // SAFETY: the class outlives the window because both last as long as the process.
+    create_bar_as(inst, BAR_CLASS)
+}
+
+/// A bar for another monitor. Its events go to the main one.
+pub fn create_side_bar(main: HWND) -> Result<HWND> {
+    let h = create_bar_as(instance()?, SIDE_CLASS)?;
+    // SAFETY: our own window; `listener` reads the note back.
+    unsafe { SetWindowLongPtrW(h, GWLP_USERDATA, main.0 as isize) };
+    Ok(h)
+}
+
+/// Removes one of our own windows.
+pub fn destroy(window: HWND) {
+    // SAFETY: our own window, on its own thread. Whoever calls this forgets the handle.
+    if let Err(e) = unsafe { DestroyWindow(window) } {
+        tracing::warn!("a window was not removed: {e}");
+    }
+}
+
+fn create_bar_as(inst: HINSTANCE, class: PCWSTR) -> Result<HWND> {
+    // SAFETY: the class lasts as long as the process. Registering it again changes nothing.
     unsafe {
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(bar_proc),
             hInstance: inst,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: BAR_CLASS,
+            lpszClassName: class,
             ..Default::default()
         });
-        CreateWindowExW(EX_STYLE, BAR_CLASS, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
+        CreateWindowExW(EX_STYLE, class, w!("Frame"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None)
     }
 }
 
