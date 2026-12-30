@@ -22,7 +22,7 @@
 2. `struct Bar`: everything one bar owns. `App` holds a list of them, the main one first.
 3. Side windows: made and removed as monitors come and go. Events say which bar they come from.
 4. `tests/win/monitors.ps1`, on halves. All other scripts again.
-5. **On two real monitors:** both scales, unplug and plug in, a film on one while working on the other, `Win + Shift + arrow`, the space on both, the Windows taskbar on both.
+5. **On two real monitors:** both scales, unplug and plug in, a film on one while working on the other, `Win + Shift + arrow`, the space on both, the Windows taskbar on both. Measure how long the desktop stands still when two bars reserve space: one alone takes about 0.6 s.
 
 ## Review focus
 

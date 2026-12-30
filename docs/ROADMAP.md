@@ -56,7 +56,7 @@ Exit criteria, as of 2026-12-30:
 
 ## Phase 3: desktop integration
 
-Split in three. **3a, the launcher,** is built ([plan](superpowers/plans/2026-12-30-phase-3a-launcher.md)): the search key, `Alt + Space`, search over installed apps, last used apps first. **3b, a bar per monitor,** is next and needs a second monitor connected. **3c, the tray,** waits for a decision (TD-8).
+Split in three. **3a, the launcher,** is built ([plan](superpowers/plans/2026-12-30-phase-3a-launcher.md)): the search key, `Alt + Space`, search over installed apps, last used apps first. **3b, a bar per monitor,** is written ([plan](superpowers/plans/2026-12-30-phase-3b-monitors.md)) and works on the two halves of one screen; it is **not finished until it has run on two real monitors**. **3c, the tray,** waits for a decision (TD-8).
 
 To try by hand in the launcher: Vietnamese with UniKey, which a script cannot imitate, and Narrator. Windows' accessibility interface reports the field as an edit called "Search apps" and reads its text; that was asked by hand, because the .NET library the scripts use gets it wrong.
 

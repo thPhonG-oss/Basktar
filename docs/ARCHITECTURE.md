@@ -131,7 +131,11 @@ Screen readers use UI Automation (`platform/access.rs`). The bar is a toolbar wi
 - Coordinates are physical pixels. Design tokens are 96-DPI units, multiplied by the monitor's scale at the edge of `ui`.
 - A monitor is remembered by device path, not by index, because indexes change when a display is unplugged.
 - Handle `WM_DPICHANGED`, `WM_DISPLAYCHANGE` and `WM_SETTINGCHANGE` (work area). If the chosen monitor is gone, move to the primary and return when it comes back.
-- One `Bar` per monitor from the start; the MVP creates one.
+- One `Bar` (`app/bar.rs`) per monitor. It owns its window, the edge strip, what is drawn, the reserved space, what covers its monitor, and its mouse state. The first in the list is the main bar: its window lives as long as Frame, and takes all events and timers, also those of the other bars.
+- There is one launcher, one menu, one name and one keyboard focus. Each notes the place of the bar it stands on. That place is only good until the monitors change, so all of them close before the list of bars does.
+- A window belongs to the monitor that holds its middle, or the nearest one with a bar. The model works that out, so it needs no monitor to test. Moves are noticed when a drag ends, when the shell says so (`HSHELL_MONITORCHANGED`, for `Win + Shift + arrow`), and when a window comes to the front. A program that moves its window by itself in the background is noticed late.
+- A bar with no keys hides, but keeps its space: giving space back and taking it again would hold up the whole desktop each time.
+- `FRAME_SPLIT` names a file. While it exists, each monitor counts as two halves, so tests can have a second monitor that comes and goes. No space is reserved then.
 
 ## Lifecycle and recovery
 
@@ -141,6 +145,6 @@ Screen readers use UI Automation (`platform/access.rs`). The bar is a toolbar wi
 - A panic must not unwind into Windows: release builds abort, after a hook writes the log.
 - A bad settings file never prevents startup. Log it, keep the file, use defaults.
 - Frame changes one Windows setting: taskbar auto-hide. It writes the old value to disk first, changes it on the worker thread, and restores it on exit. After a crash, the next start reads the note and restores the setting when it exits (TD-7).
-- The shell announces full screen windows, but not the end of one that was there before Frame started. So Frame also looks each time another window comes to the front, and remembers which window covers the screen: a film stays uncovered while the person works on another monitor (**untested** with two real monitors).
+- The shell announces full screen windows, but not the end of one that was there before Frame started. So Frame also looks each time another window comes to the front, and remembers which window covers the screen: a film stays uncovered while the person works on another monitor, and the bar comes back when that window goes (tested on two halves of one screen, **not yet** on two monitors).
 - Windows holds up every window on the desktop for 0.5 to 0.6 s when reserved space changes, once 1.8 s (measured on an unrelated window). Frame changes it once at start, after the bar and its icons are visible, and once at exit.
 - Reserved space at the bottom is released on exit. After a crash Windows takes it back by itself (measured, `tests/win/space.ps1`).

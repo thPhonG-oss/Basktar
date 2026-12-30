@@ -27,7 +27,8 @@ The first run asks two things: whether the Windows taskbar should hide itself wh
 `%APPDATA%\Frame\config.toml`, read at start. Every line is optional.
 
 ```toml
-monitor = "primary"           # or a monitor id from the log
+monitor = "primary"           # where the main bar is; or a monitor id from the log
+every_monitor = true          # a bar with keys alone on each other monitor
 scene = "auto"                # sky, dune, tide, ember; auto follows Windows light and dark
 size = "auto"                 # compact, regular, large
 hide_windows_taskbar = true

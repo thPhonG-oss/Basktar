@@ -245,7 +245,7 @@ Frame turns on auto-hide for it at start and restores the old setting on exit. I
 
 ## Several monitors
 
-One bar per monitor. Side groups and panels appear on the primary one only; the others show keys alone. An app shows on the monitor that holds its window; pinned apps show on all. When a display changes, close any panel, hide the bar, wait 300 ms, and show it in its new place. The MVP draws one bar on one chosen monitor.
+One bar per monitor. Side groups and panels appear on the primary one only; the others show keys alone. The keys of such a bar keep 13 to each end. An app shows on the monitor that holds its window; pinned apps show on all. The light under a key says that the app runs, wherever that is; the ring is only on the bar of the monitor with the window in front. A key means the windows on its own monitor, or the others if there are none. When a display changes, close any panel, hide the bar, wait 300 ms, and show it in its new place.
 
 ## Special cases
 
@@ -263,7 +263,6 @@ One bar per monitor. Side groups and panels appear on the primary one only; the 
 
 These follow the rules above, but need a drawing before they are built:
 
-- Bars without side groups, on secondary monitors.
 - Displays and About pages in Settings.
 - Compact and Large sizes.
 - The states marked * under Light.
