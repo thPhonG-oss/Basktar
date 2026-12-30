@@ -44,6 +44,9 @@ pub const CORNER_N: f32 = 2.549;
 pub const RING_WIDTH: f32 = 1.25;
 pub const HALO_BLUR: f32 = 13.0;
 pub const HALO_SPREAD: f32 = 1.5;
+/// The outline of the key that has the keyboard: its width, and its distance from the key.
+pub const FOCUS_WIDTH: f32 = 2.0;
+pub const FOCUS_GAP: f32 = 3.0;
 pub const LIGHT_W: f32 = 28.0;
 pub const LIGHT_H: f32 = 1.2;
 pub const LIGHT_FALLOFF: f32 = 3.0;

@@ -2,7 +2,8 @@
 use crate::{
     app::{App, Event},
     home::Home,
-    platform::{appbar::WM_APPBAR, taskbar},
+    model::focus::Press,
+    platform::{access, appbar::WM_APPBAR, taskbar},
     ui::layout::RectI,
 };
 use std::{ops::ControlFlow, sync::OnceLock};
@@ -58,6 +59,60 @@ pub enum Mouse {
     /// The right button.
     MenuDown,
     MenuUp,
+}
+
+/// What a key means on the bar.
+///
+/// A key that is held down repeats, and by then the keyboard may have moved on. So only a fresh Enter counts.
+fn press(w: WPARAM, l: LPARAM, with_alt: bool) -> Option<Press> {
+    let key = VIRTUAL_KEY(w.0 as u16);
+    if (with_alt && key != VK_F10) || (is_repeat(l) && matches!(key, VK_RETURN | VK_SPACE)) {
+        return None;
+    }
+    // SAFETY: no preconditions. The state is the one at the time of this message.
+    let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+    Some(match key {
+        VK_LEFT => Press::Left,
+        VK_RIGHT => Press::Right,
+        VK_TAB => {
+            if shift {
+                Press::Left
+            } else {
+                Press::Right
+            }
+        }
+        VK_HOME => Press::Home,
+        VK_END => Press::End,
+        VK_RETURN | VK_SPACE => {
+            if shift {
+                Press::Extra
+            } else {
+                Press::Enter
+            }
+        }
+        VK_APPS => Press::Menu,
+        VK_F10 if shift => Press::Menu,
+        VK_UP => Press::Up,
+        VK_ESCAPE => Press::Escape,
+        _ => return None,
+    })
+}
+
+/// Whether a key press is the repeat of one that is held down.
+pub fn is_repeat(l: LPARAM) -> bool {
+    l.0 & (1 << 30) != 0
+}
+
+/// Makes Alt + B reach the bar from anywhere.
+pub fn take_hotkey(bar: HWND) -> Result<()> {
+    // SAFETY: our own window. Windows releases the key when that window goes.
+    unsafe { RegisterHotKey(Some(bar), 1, MOD_ALT | MOD_NOREPEAT, u32::from(b'B')) }
+}
+
+/// Gives one of our own windows the keyboard. Windows allows that right after a hotkey or a click of ours.
+pub fn take_keyboard(window: HWND) -> bool {
+    // SAFETY: our own window.
+    unsafe { SetForegroundWindow(window) }.as_bool()
 }
 
 /// Asks for a WM_MOUSELEAVE.
@@ -123,6 +178,22 @@ extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         WM_RBUTTONDOWN => send_mouse(h, Mouse::MenuDown, l, false),
         WM_RBUTTONUP => send_mouse(h, Mouse::MenuUp, l, false),
         WM_CAPTURECHANGED => send_mouse(h, Mouse::Cancel, LPARAM(0), false),
+        WM_GETOBJECT => {
+            // SAFETY: forwards exactly what Windows passed in.
+            return access::answer(h, w, l).unwrap_or_else(|| unsafe { DefWindowProcW(h, m, w, l) });
+        }
+        WM_HOTKEY => Sender::new(h).send(Event::Hotkey),
+        // Alt + F4 is meant for the app the person was in, and must not take the whole bar away. The window menu and
+        // the menu mode after Alt or F10 have nothing to show here.
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_CLOSE => Sender::new(h).send(Event::Press(Press::Escape)),
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_KEYMENU => {}
+        WM_KEYDOWN | WM_SYSKEYDOWN => match press(w, l, m == WM_SYSKEYDOWN) {
+            Some(p) => Sender::new(h).send(Event::Press(p)),
+            // Others keep their usual meaning, such as Alt + F4 and the keys of Windows itself.
+            // SAFETY: forwards exactly what Windows passed in.
+            None => return unsafe { DefWindowProcW(h, m, w, l) },
+        },
+        WM_ACTIVATE if w.0 as u32 & 0xFFFF == WA_INACTIVE => Sender::new(h).send(Event::KeyboardLost),
         WM_TIMECHANGE => Sender::new(h).send(Event::TimeChanged),
         WM_SETTINGCHANGE => Sender::new(h).send(Event::SettingChanged),
         WM_POWERBROADCAST => {

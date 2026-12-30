@@ -51,11 +51,28 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyId(usize);
 
+impl KeyId {
+    pub fn number(self) -> i32 {
+        self.0 as i32
+    }
+}
+
 /// What one key stands for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     pub id: KeyId,
     pub pin: Pin,
+}
+
+/// What a screen reader says for a key.
+pub fn say(name: &str, light: Light, windows: usize) -> String {
+    let state = match light {
+        Light::Off => return name.to_owned(),
+        Light::Running => "running",
+        Light::Minimized => "minimized",
+        Light::Active => "in front",
+    };
+    if windows > 1 { format!("{name}, {state}, {windows} windows") } else { format!("{name}, {state}") }
 }
 
 struct App {
@@ -517,6 +534,13 @@ mod tests {
         let id = a.keys().next().unwrap().id;
         use crate::model::menu::WindowState::*;
         assert_eq!(a.windows_of(id), [(WindowId(2), Front), (WindowId(1), Open), (WindowId(3), Minimized)]);
+    }
+
+    #[test]
+    fn keys_say_what_they_show() {
+        assert_eq!(say("Firefox", Light::Off, 0), "Firefox");
+        assert_eq!(say("Firefox", Light::Active, 1), "Firefox, in front");
+        assert_eq!(say("Firefox", Light::Minimized, 3), "Firefox, minimized, 3 windows");
     }
 
     #[test]
